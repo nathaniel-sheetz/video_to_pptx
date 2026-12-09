@@ -1,0 +1,268 @@
+"""
+Tests for the hosted review round trip: stage_review.py (page + downscaled
+frames) and apply_review.py (artifact-db decisions -> issues.json), plus the
+status.py stage machine and doctor.py checks that drive the start skill.
+
+    python -m pytest test_hosted_review.py
+
+Builds a throwaway workspace with real JPEG frames (Pillow) under tmp_path.
+"""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+import apply_review as ar
+import doctor
+import issues_store as st
+import stage_review as sr
+import status
+
+
+PROJECT = "p1"
+OFFSETS = [0, 2]
+
+
+def _frame(path, size=(1920, 1080), color=(30, 60, 90)):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path, "JPEG")
+
+
+def _anchor(iid, aid, ts):
+    cands = []
+    for off in OFFSETS:
+        p = Path("projects", PROJECT, "frames", iid, aid, f"+{off:02d}s.jpg")
+        _frame(p)
+        cands.append({"path": p.as_posix(), "offset": off, "rank": 1, "score": None})
+    return {"id": aid, "caption": "cap <b>", "quote": "it is broken </script>", "ts_seconds": ts,
+            "transcript_ref": {"line_start": 1, "line_end": 2},
+            "candidate_frames": cands, "selected_frame": None, "frame_status": "pending"}
+
+
+def _issue(iid, label, n_anchors=1):
+    return {"id": iid, "label": label, "status": "proposed", "severity": "S2",
+            "title": f"Title {iid}", "confidence": "High", "categories": ["UI"],
+            "affected_area": "Grid", "affected_roles": ["Manager"],
+            "observed": ["it broke"], "expected": ["it works"], "notes": [],
+            "anchors": [_anchor(iid, f"anc_{k}", 10 * k) for k in range(1, n_anchors + 1)],
+            "grouping": {"is_group": False},
+            "provenance": {"origin": "test", "audit_added": False, "human_edited": False}}
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    base = Path("projects", PROJECT)
+    (base / "input").mkdir(parents=True)
+    (base / "input" / "s.txt").write_text("transcript", encoding="utf-8")
+    doc = {"schema_version": 2, "session": {"id": "sess"},
+           "issues": [_issue("iss_a", "VID-001", 2), _issue("iss_b", "VID-002")]}
+    issues_path = (base / "issues.json").as_posix()
+    st.save(issues_path, doc)
+    (base / "config.json").write_text(json.dumps({"issues_path": issues_path}), encoding="utf-8")
+    return issues_path
+
+
+# ── stage_review ───────────────────────────────────────────────────────────
+
+def test_stage_writes_page_with_embedded_escaped_data(ws):
+    summary = sr.stage(PROJECT)
+    html = Path(summary["index_html"]).read_text(encoding="utf-8")
+    assert sr.DATA_TOKEN not in html
+    assert "</script>\"" not in html and "it is broken \\u003c/script>" in html
+    blob = html.split('id="review-data">', 1)[1].split("</script>", 1)[0]
+    data = json.loads(blob)
+    assert data["project"] == PROJECT and len(data["issues"]) == 2
+    a = data["issues"][0]["anchors"][0]
+    assert [c["key"] for c in a["candidates"]] == ["anc_1/+00s.jpg", "anc_1/+02s.jpg"]
+    assert data["frames_folder"] == f"projects/{PROJECT}/review_site/frames"
+
+
+def test_stage_downscales_frames_and_reuses_them(ws):
+    s1 = sr.stage(PROJECT)
+    assert s1["frames_written"] == 6 and s1["frames_missing"] == 0
+    out = Path(s1["frames_dir"]) / "iss_a" / "anc_1" / "+00s.jpg"
+    with Image.open(out) as img:
+        assert max(img.size) == sr.MAX_SIDE
+    s2 = sr.stage(PROJECT)
+    assert s2["frames_written"] == 0 and s2["frames_reused"] == 6
+
+
+def test_stage_marks_prior_local_annotation_as_local_only(ws):
+    doc = st.load(ws)
+    anc = doc["issues"][0]["anchors"][0]
+    anc["selected_frame"] = {"path": "projects/p1/frames/iss_a/anc_1/annotated-1.jpg",
+                             "offset": None, "crop": None, "caption": ""}
+    anc["frame_status"] = "selected"
+    st.save(ws, doc)
+    data = sr.build_data(st.load(ws), PROJECT)
+    assert data["issues"][0]["anchors"][0]["selected"]["local_only"] is True
+
+
+# ── apply_review: parsing ──────────────────────────────────────────────────
+
+def test_parse_accepts_object_list_and_jsonl():
+    d = {"status": "accepted"}
+    assert ar.parse_decisions(json.dumps({"iss_a": d})) == {"iss_a": d}
+    assert ar.parse_decisions(json.dumps({"decisions": {"iss_a": d}})) == {"iss_a": d}
+    assert ar.parse_decisions(json.dumps([{"id": "iss_a", "data": d}])) == {"iss_a": d}
+    jsonl = '{"id": "iss_a", "data": {"status": "accepted"}, "version": 3}\n' \
+            '{"id": "iss_b", "data": {"status": "rejected"}}\n'
+    assert ar.parse_decisions(jsonl) == {"iss_a": d, "iss_b": {"status": "rejected"}}
+
+
+# ── apply_review: semantics ────────────────────────────────────────────────
+
+def test_apply_triage_edit_and_reject(ws):
+    doc = st.load(ws)
+    counts = ar.apply_decisions(doc, {
+        "iss_a": {"status": "edited", "fields": {"title": "Better title", "severity": "S1"}},
+        "iss_b": {"status": "rejected", "reject_reason": "duplicate"},
+    })
+    a, b = doc["issues"]
+    assert a["status"] == "edited" and a["title"] == "Better title"
+    assert a["original"]["title"] == "Title iss_a"
+    assert b["status"] == "rejected" and b["reject_reason"] == "duplicate"
+    assert counts["edited"] == 1 and counts["rejected"] == 1
+    st.validate_or_raise(doc)
+
+
+def test_apply_crop_converts_normalised_to_full_res_pixels(ws):
+    doc = st.load(ws)
+    ar.apply_decisions(doc, {"iss_a": {"status": "accepted", "anchors": {
+        "anc_1": {"frame_status": "selected", "offset": 2,
+                  "crop": {"l": 0.25, "t": 0.5, "r": 0.75, "b": 1.0}}}}})
+    sel = doc["issues"][0]["anchors"][0]["selected_frame"]
+    assert sel["offset"] == 2 and sel["path"].endswith("+02s.jpg")
+    assert sel["crop"] == {"left": 480, "top": 540, "right": 1440, "bottom": 1080}
+
+
+def test_apply_strokes_render_annotated_image_once(ws):
+    doc = st.load(ws)
+    dec = {"iss_a": {"status": "accepted", "anchors": {
+        "anc_1": {"frame_status": "selected", "offset": 0,
+                  "crop": {"l": 0.0, "t": 0.0, "r": 0.5, "b": 0.5},
+                  "strokes": [[[0.1, 0.5], [0.9, 0.5]]], "sw": 0.01},
+        "anc_2": {"frame_status": "skipped"}}}}
+    counts = ar.apply_decisions(doc, dec)
+    anc1, anc2 = doc["issues"][0]["anchors"]
+    out = Path(anc1["selected_frame"]["path"])
+    assert out.name.startswith("annotated-") and out.is_file()
+    assert anc1["selected_frame"]["crop"] is None
+    with Image.open(out) as img:
+        assert img.size == (960, 540)
+        r, g, b = img.getpixel((480, 270))          # on the stroke
+        assert r > 180 and g < 120
+    assert anc2["frame_status"] == "skipped" and counts["annotated"] == 1
+
+    calls = []
+    doc2 = st.load(ws)
+    ar.apply_decisions(doc2, dec, render=lambda *a: calls.append(a))
+    assert calls == []                               # same decision -> same file, not re-rendered
+    assert doc2["issues"][0]["anchors"][0]["selected_frame"]["path"] == out.as_posix()
+
+
+def test_apply_is_idempotent(ws):
+    dec = {"iss_a": {"status": "accepted", "anchors": {"anc_1": {"frame_status": "selected", "offset": 0}}}}
+    doc = st.load(ws)
+    ar.apply_decisions(doc, dec)
+    once = json.dumps(doc, sort_keys=True)
+    ar.apply_decisions(doc, dec)
+    assert json.dumps(doc, sort_keys=True) == once
+
+
+def test_apply_pending_leaves_existing_local_pick(ws):
+    doc = st.load(ws)
+    anc = doc["issues"][0]["anchors"][0]
+    anc["selected_frame"] = {"path": "x.jpg", "offset": None, "crop": None, "caption": ""}
+    anc["frame_status"] = "selected"
+    ar.apply_decisions(doc, {"iss_a": {"status": "accepted", "anchors": {"anc_1": {"frame_status": "pending"}}}})
+    assert doc["issues"][0]["anchors"][0]["selected_frame"]["path"] == "x.jpg"
+
+
+def test_apply_refuses_unknown_ids_without_mutating(ws):
+    doc = st.load(ws)
+    before = json.dumps(doc, sort_keys=True)
+    with pytest.raises(ValueError, match="not in this session"):
+        ar.apply_decisions(doc, {"iss_a": {"status": "accepted"}, "iss_zzz": {"status": "accepted"}})
+    with pytest.raises(ValueError, match="unknown anchors"):
+        ar.apply_decisions(doc, {"iss_a": {"status": "accepted", "anchors": {"anc_9": {"frame_status": "skipped"}}}})
+    assert json.dumps(doc, sort_keys=True) == before
+
+
+def test_cli_rejects_invalid_edit_and_keeps_file(ws, tmp_path):
+    before = Path(ws).read_text(encoding="utf-8")
+    f = tmp_path / "dec.json"
+    f.write_text(json.dumps({"iss_a": {"status": "edited", "fields": {"severity": "S9"}}}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="Not applied"):
+        ar.main(["--project", PROJECT, str(f)])
+    assert Path(ws).read_text(encoding="utf-8") == before
+
+
+def test_cli_records_sync_time(ws, tmp_path):
+    rec = Path("projects", PROJECT, ar.REVIEW_ARTIFACT)
+    rec.write_text(json.dumps({"slug": "abc"}), encoding="utf-8")
+    f = tmp_path / "dec.json"
+    f.write_text(json.dumps({"iss_b": {"status": "rejected"}}), encoding="utf-8")
+    assert ar.main(["--project", PROJECT, str(f)]) == 0
+    saved = json.loads(rec.read_text(encoding="utf-8"))
+    assert saved["slug"] == "abc" and saved["synced_at"] and saved["synced_decisions"] == 1
+
+
+# ── status ────────────────────────────────────────────────────────────────
+
+def test_status_walks_the_pipeline(ws):
+    assert status.compute_status("nope")["stage"] == "no-config"
+    assert status.compute_status(PROJECT)["stage"] == "review-pending"
+    Path("projects", PROJECT, status.REVIEW_ARTIFACT).write_text(json.dumps({"slug": "s"}), encoding="utf-8")
+    assert status.compute_status(PROJECT)["stage"] == "review-published"
+
+    doc = st.load(ws)
+    ar.apply_decisions(doc, {
+        "iss_a": {"status": "accepted", "anchors": {"anc_1": {"frame_status": "skipped"},
+                                                      "anc_2": {"frame_status": "skipped"}}},
+        "iss_b": {"status": "rejected"}})
+    st.save(ws, doc)
+    assert status.compute_status(PROJECT)["stage"] == "review-complete"
+
+    doc["issues"][0]["jira"] = {"key": "ABC-1"}
+    st.save(ws, doc)
+    s = status.compute_status(PROJECT)
+    assert s["stage"] == "tickets-created" and s["tickets"] == {"kept": 1, "created": 1}
+
+
+def test_status_no_frames_and_no_transcript(ws):
+    doc = st.load(ws)
+    doc["issues"][1]["anchors"][0]["candidate_frames"] = []
+    st.save(ws, doc)
+    assert status.compute_status(PROJECT)["stage"] == "no-frames"
+    os.remove(ws)
+    assert status.compute_status(PROJECT)["stage"] == "no-issues"
+    os.remove(os.path.join("projects", PROJECT, "input", "s.txt"))
+    assert status.compute_status(PROJECT)["stage"] == "no-transcript"
+
+
+# ── doctor ────────────────────────────────────────────────────────────────
+
+def test_doctor_reports_missing_ffmpeg_with_fix():
+    c = doctor.check_ffmpeg({"ffmpeg_path": "definitely-not-ffmpeg"}, which=lambda _: None)
+    assert c["ok"] is False and c["fix"]
+
+
+def test_doctor_core_checks_pass_here(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert doctor.check_python()["ok"] and doctor.check_pillow()["ok"]
+    assert doctor.check_workspace()["ok"]
+
+
+def test_record_publish_keeps_sync_fields(ws):
+    sr.stage(PROJECT)
+    rec_path = Path("projects", PROJECT, "review_artifact.json")
+    rec_path.write_text(json.dumps({"slug": "old", "synced_at": "t0"}), encoding="utf-8")
+    assert sr.main(["--project", PROJECT, "--record-slug", "new", "--record-url", "https://claude.ai/x"]) == 0
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    assert rec["slug"] == "new" and rec["url"] == "https://claude.ai/x"
+    assert rec["synced_at"] == "t0" and rec["fingerprint"] and rec["published_at"]

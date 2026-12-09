@@ -11,7 +11,6 @@ config.json
 __pycache__/
 *.pyc
 
-# Local Claude Code config: ignore everything under .claude/ (settings, plans,
-# etc.) except the shared skills, which are part of the pipeline.
-.claude/*
-!.claude/skills/
+# Local Claude Code config (settings, plans). Shared skills live in skills/
+# and ship with the plugin.
+.claude/

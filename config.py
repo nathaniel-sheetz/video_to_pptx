@@ -25,6 +25,9 @@ CONFIG_FILE = "config.json"
 # frame extraction and issue extraction always agree.
 DEFAULT_OFFSETS = [0, 2, 5, 10, 20, 30]
 
+# Jira site the build-jira workflow targets unless a project config overrides it.
+DEFAULT_JIRA_SITE = "https://logile.atlassian.net"
+
 # Video containers we'll auto-detect in a project's input/ dir when scaffolding.
 VIDEO_EXTS = ("*.mp4", "*.mov", "*.mkv", "*.webm")
 
@@ -71,23 +74,44 @@ def _posix(path):
     return path.replace(os.sep, "/")
 
 
+def _videos_in(directory):
+    return sorted(
+        p for ext in VIDEO_EXTS for p in glob.glob(os.path.join(directory, ext))
+    )
+
+
 def find_input_video(project):
     """Return the single video under projects/<project>/input/, or raise.
 
-    Zero matches or more than one is a hard error — the caller should pass an
-    explicit video path to disambiguate."""
+    Falls back to the project folder itself when input/ has none (some sessions
+    keep the recording beside config.json). Zero matches or more than one is a
+    hard error — the caller should pass an explicit video path to disambiguate."""
     input_dir = os.path.join("projects", project, "input")
-    vids = sorted(
-        p for ext in VIDEO_EXTS for p in glob.glob(os.path.join(input_dir, ext))
-    )
+    vids = _videos_in(input_dir) or _videos_in(os.path.join("projects", project))
     if not vids:
         raise FileNotFoundError(
-            f"No video ({'/'.join(VIDEO_EXTS)}) found in {input_dir}")
+            f"No video ({'/'.join(VIDEO_EXTS)}) found in {input_dir}; "
+            "pass --video <path> (the recording can live anywhere)")
     if len(vids) > 1:
         listing = "\n  ".join(vids)
         raise ValueError(
-            f"Multiple videos in {input_dir}; pass an explicit video:\n  {listing}")
+            f"Multiple videos for {project}; pass an explicit video:\n  {listing}")
     return _posix(vids[0])
+
+
+def import_transcript(project, transcript):
+    """Copy a transcript (.vtt/.txt) into projects/<project>/input/. Returns the
+    copied path (posix). The source is left untouched; a file already in place is
+    not copied onto itself."""
+    import shutil
+    if not os.path.isfile(transcript):
+        raise FileNotFoundError(f"Transcript not found: {transcript}")
+    input_dir = os.path.join("projects", project, "input")
+    os.makedirs(input_dir, exist_ok=True)
+    dest = os.path.join(input_dir, os.path.basename(transcript))
+    if os.path.abspath(dest) != os.path.abspath(transcript):
+        shutil.copyfile(transcript, dest)
+    return _posix(dest)
 
 
 def default_config(project, video_path):
@@ -97,11 +121,10 @@ def default_config(project, video_path):
         "video_path": _posix(video_path),
         "issues_path": _posix(os.path.join(base, "issues.json")),
         "frames_root": _posix(os.path.join(base, "frames")),
-        "output_pptx": _posix(os.path.join(base, "output", "report.pptx")),
-        "template_path": "generic_template.pptx",
         "frame_offsets_seconds": list(DEFAULT_OFFSETS),
         "server_port": 8765,
         "ffmpeg_path": "ffmpeg",
+        "jira_site": DEFAULT_JIRA_SITE,
     }
 
 
@@ -109,7 +132,10 @@ def scaffold_config(project, *, video=None, force=False):
     """Write projects/<project>/config.json from the template. Returns (path, cfg).
 
     Refuses to overwrite an existing config unless `force` is set. The video is
-    the explicit `video` arg, else the single file auto-detected in input/."""
+    the explicit `video` arg (any path; referenced, never copied), else the single
+    file auto-detected in input/ or the project folder."""
+    if video and not os.path.isfile(video):
+        raise FileNotFoundError(f"Video not found: {video}")
     path = resolve_config_path(project=project)
     if os.path.exists(path) and not force:
         raise FileExistsError(f"{path} already exists; pass force=True to overwrite")

@@ -3,8 +3,8 @@
 The primary deliverable is a series of tickets written with `pm-skills:new-issue`.
 The local scripts preserve evidence and validate the batch; the agent drafts the
 content and uses the connected Atlassian tools to create the approved tickets.
-Python does not invoke a skill or need a Jira API token. HTML and PowerPoint remain
-optional supporting reports.
+Python does not invoke a skill or need a Jira API token. An HTML report remains
+an optional supporting output.
 
 ## 1. Prepare reviewed evidence
 
@@ -91,7 +91,8 @@ grounding and editorial quality.
 ## 3. Preview and write through the skill
 
 Present the full ticket drafts in chat. For publication, resolve the Jira site
-(skill default: `https://logile.atlassian.net`) and destination project, then inspect
+(`jira_site` in the session config; default `https://logile.atlassian.net`) and the
+destination project (`jira_project_key` if set, still confirmed), then inspect
 current create metadata by project/work type. Do not infer the destination from
 the local session name or a related key.
 

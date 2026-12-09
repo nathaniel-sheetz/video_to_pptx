@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Session review</title>
+<meta name="claude:search" content="A review console for a recorded usability session. The reviewer accepts, rejects or edits each issue found in the transcript, then picks, crops and marks up one screenshot per piece of evidence. Dark, keyboard-driven triage tool with issue chips, evidence quotes and a frame lightbox; decisions are saved for Claude to turn into Jira tickets.">
+<style>
+/* VOICE: operational triage tool, quiet and fast.
+   IDEA: a film editor's light table: one issue card, frames laid out as a contact strip.
+   PICTURE: the current issue card with its candidate frames is the picture.
+   COLOUR and TYPE: near-black ground, green for kept, amber for partial, red for rejected; system UI type.
+   LAYOUT: sticky header + chip row, one centred card, fixed hint bar. */
+:root{color-scheme:dark;--bg:#181818;--panel:#1c1c1c;--line:#2a2a2a;--ink:#e0e0e0;--mute:#9aa;--blue:#60a5fa;--green:#4ade80;--amber:#fbbf24;--red:#f87171}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:44px;overflow-x:clip}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#top{position:sticky;top:0;z-index:100;background:#111;border-bottom:1px solid #2a2a2a}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 14px}
+.bar h1{font-size:15px;font-weight:600;margin-right:auto}
+.bar h1 small{color:var(--mute);font-weight:400;margin-left:8px}
+#summary{font-size:12px;color:#aaa;white-space:nowrap}
+.tbtn{min-height:36px;padding:6px 14px;border-radius:6px;border:1px solid #3a3a3a;background:#262626;color:#ddd;font-size:13px;font-weight:600;cursor:pointer}
+.tbtn:hover{background:#333}.tbtn.primary{background:#1d4ed8;border-color:#1d4ed8;color:#fff}.tbtn.primary:hover{background:#2563eb}
+.tbtn:disabled{opacity:.45;cursor:default}
+#nav{display:flex;flex-wrap:wrap;gap:5px;padding:0 14px 9px}
+.chip{padding:3px 9px;border-radius:11px;font-size:11px;font-weight:700;cursor:pointer;border:2px solid transparent;letter-spacing:.02em;background:#2a2a2a;color:#999}
+.chip.accepted,.chip.edited{background:#14391e;color:var(--green);border-color:#22c55e}
+.chip.partial{background:#3a3115;color:var(--amber);border-color:#d97706}
+.chip.rejected{background:#3b1212;color:var(--red);border-color:#b91c1c;text-decoration:line-through}
+.chip.active{outline:2px solid var(--blue);outline-offset:2px}
+#banner{max-width:1180px;margin:14px auto 0;padding:0 22px}
+.note{border:1px solid #3a3a3a;border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:8px;background:#1f1f1f}
+.note.warn{border-color:#92400e;background:#2a1f0f;color:#fcd34d}
+.note.err{border-color:#7f1d1d;background:#2a1212;color:#fca5a5}
+.note.ok{border-color:#166534;background:#10241a;color:#bbf7d0}
+.note code{background:#111;padding:1px 6px;border-radius:4px;font-size:12px;overflow-wrap:anywhere}
+.meter{height:6px;background:#2a2a2a;border-radius:3px;margin-top:8px;overflow:hidden}.meter i{display:block;height:100%;background:var(--blue)}
+#main{padding:14px 22px 22px;max-width:1180px;margin:0 auto}
+#card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 22px}
+.cardhead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.idline{font-size:12px;font-weight:700;color:var(--blue);letter-spacing:.06em}
+.statusbadge{font-size:11px;font-weight:700;padding:2px 9px;border-radius:10px;letter-spacing:.04em;background:#2a2a2a;color:#aaa}
+.sb-accepted,.sb-edited{background:#14391e;color:var(--green)}.sb-partial{background:#3a3115;color:var(--amber)}.sb-rejected{background:#3b1212;color:var(--red)}
+h2.title{font-size:20px;font-weight:600;margin:4px 0 2px;width:100%;text-wrap:balance}
+.meta{font-size:13px;color:var(--mute)}
+.sev{font-weight:700}.sev.S0,.sev.S1{color:var(--red)}.sev.S2{color:var(--amber)}.sev.S3,.sev.S4{color:#9ca3af}
+.gate3{display:flex;gap:10px;margin:14px 0 4px;flex-wrap:wrap}
+.btn{min-height:40px;padding:8px 18px;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer}
+.btn .k{opacity:.6;font-weight:400;margin-left:5px;font-size:11px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn-accept{background:#15803d;color:#fff}.btn-accept:hover{background:#16a34a}
+.btn-reject{background:#3a1a1a;color:var(--red);border:1px solid #7f1d1d}
+.btn-edit{background:#262626;color:#ddd;border:1px solid #3a3a3a}
+.lab{font-size:11px;font-weight:700;letter-spacing:.06em;margin-bottom:6px}
+.observed{margin:16px 0;border-left:4px solid #22c55e;background:#13251a;padding:12px 16px;border-radius:0 6px 6px 0}
+.observed .lab{color:var(--green)}
+.observed ul,.expected ul{list-style:none}
+.observed li{font-size:15px;color:#eafaf0}
+.observed li::before,.expected li::before{content:'\2013 \00a0';color:#3b6b4a}
+.evidence{margin:12px 0;border-left:2px solid #2a2a3a;background:#131320;padding:8px 12px;border-radius:0 5px 5px 0}
+.evidence .lab{color:#8a8fb0}
+.ev-quote{font-size:13px;color:#a0a4b0;margin-bottom:3px}
+.ts{color:#a5b4fc;font-weight:700;font-size:12px;margin-left:6px;white-space:nowrap}
+.expected{margin:12px 0}.expected .lab{color:var(--blue)}.expected li{font-size:14px;color:#ccc}
+.facets{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.facets>.lab{color:var(--blue)}
+.facet{margin-bottom:16px;padding:10px;border-radius:8px;border:1px solid #242424}
+.facet.focused{border-color:#3b6;background:#15201a}
+.cap{font-size:14px;color:#ddd;margin-bottom:2px}
+.fstat{font-size:12px;margin-bottom:7px}.fstat.pending{color:var(--amber)}.fstat.selected{color:var(--green)}.fstat.skipped{color:#fb923c}
+.strip{display:flex;gap:7px;flex-wrap:wrap}
+.cand{position:relative;border:2px solid var(--line);border-radius:5px;overflow:hidden;cursor:pointer;width:136px;background:#111;padding:0}
+.cand:hover{border-color:var(--blue)}.cand.sel{border-color:#22c55e}
+.cand img{display:block;width:100%;height:auto;min-height:60px}
+.cand .num{position:absolute;top:2px;left:2px;background:rgba(0,0,0,.7);color:#fff;font-size:11px;padding:1px 5px;border-radius:3px}
+.cand .off{position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.72);font-size:11px;padding:2px 4px;color:#bbb}
+.cand.missing{display:flex;align-items:center;justify-content:center;height:78px;color:#777;font-size:11px;cursor:default;text-align:center}
+.skipbtn{margin-top:8px;background:none;border:1px solid #3a3a3a;color:#999;font-size:12px;padding:6px 12px;border-radius:4px;cursor:pointer;min-height:32px}
+.skipbtn:hover{color:#fb923c;border-color:#9a3412}
+.savedshot{margin-bottom:10px}.savedshot .lab{color:var(--green)}
+.savedshot canvas{max-width:min(340px,100%);border:2px solid #22c55e;border-radius:6px;display:block}
+.editul input,.editul textarea,.editul select{width:100%;background:#141414;color:var(--ink);border:1px solid #3a3a3a;border-radius:6px;padding:8px 10px;font-size:16px;font-family:inherit;line-height:1.5}
+.edrow{margin-bottom:12px}.edrow>label{display:block;font-size:11px;font-weight:700;color:var(--blue);letter-spacing:.06em;margin-bottom:4px}
+.cats{display:flex;flex-wrap:wrap;gap:8px 16px}.cats label{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
+.cats input{width:18px;height:18px}
+.editbar{display:flex;gap:10px;margin-top:6px}
+.empty{text-align:center;color:#888;padding:80px 20px}
+.hint{position:fixed;bottom:0;left:0;right:0;background:#111;border-top:1px solid #242424;font-size:12px;color:#777;padding:7px 14px;text-align:center}
+.hint b{color:#aaa}
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:300;align-items:center;justify-content:center;padding:16px}
+.modal.open{display:flex}
+.box{background:var(--panel);border:1px solid #3a3a3a;border-radius:10px;padding:22px 26px;width:min(420px,100%)}
+.box h3{font-size:16px;margin-bottom:12px}
+.box p{font-size:14px;color:#ccc;margin-bottom:10px}
+#reasons .box{border-color:#7f1d1d}#reasons h3{color:var(--red)}
+.opt{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:6px;cursor:pointer;font-size:14px;color:#ddd;width:100%;background:none;border:none;text-align:left}
+.opt:hover{background:#2a1a1a}
+.opt .key{background:#3a1a1a;color:var(--red);border-radius:4px;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}
+.foot{font-size:12px;color:#777;margin-top:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+#lightbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:200;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+#lightbox.open{display:flex}
+#lb-top{display:flex;align-items:center;gap:16px;margin-bottom:12px;width:100%;max-width:92vw;justify-content:space-between;flex-wrap:wrap}
+#lb-nav{display:flex;align-items:center;gap:8px}
+#lb-nav button{background:none;border:1px solid #444;color:#bbb;border-radius:4px;width:36px;height:36px;cursor:pointer;font-size:15px}
+#lb-counter{font-size:12px;color:#777;min-width:36px;text-align:center}
+#lb-label{font-size:13px;color:#aaa;flex:1;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lb-hint{font-size:12px;color:#666}
+#crop-canvas{cursor:crosshair;border:1px solid #333;max-width:90vw;max-height:70vh;display:block;touch-action:none}
+#lb-actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;justify-content:center}
+.lb-btn{min-height:40px;padding:8px 20px;border-radius:6px;border:1px solid #3a3a3a;cursor:pointer;font-size:14px;font-weight:500;background:#2a2a2a;color:#bbb}
+#continue-btn{background:#1d4ed8;border-color:#1d4ed8;color:#fff}#draw-btn{background:#7c3aed;border-color:#7c3aed;color:#fff}
+#toast{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);background:#2a2a2a;border:1px solid #444;color:#eee;padding:9px 16px;border-radius:8px;font-size:13px;z-index:400;display:none;max-width:90vw}
+@media(max-width:600px){#main,#banner{padding-left:10px;padding-right:10px}#card{padding:14px}.cand{width:calc(50% - 4px)}#lb-hint,.hint{display:none}body{padding-bottom:0}}
+@media(prefers-reduced-motion:no-preference){.meter i{transition:width .3s}}
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="bar">
+    <h1>Session review <small id="sess"></small></h1>
+    <span id="summary"></span>
+    <button class="tbtn" id="load-btn" type="button">Load screenshots</button>
+    <button class="tbtn primary" id="done-btn" type="button">Done: hand back to Claude</button>
+  </div>
+  <nav id="nav" aria-label="Issues"></nav>
+</header>
+<div id="banner"></div>
+<main id="main"><div id="card"><div class="empty">Loading the session…</div></div></main>
+<input type="file" id="folder" webkitdirectory directory multiple hidden>
+
+<div class="modal" id="reasons" role="dialog" aria-modal="true"><div class="box">
+  <h3>Why reject this issue?</h3>
+  <div id="reason-opts"></div>
+  <div class="foot">Enter / Esc: reject without a reason</div>
+</div></div>
+
+<div class="modal" id="done" role="dialog" aria-modal="true"><div class="box">
+  <h3>Hand the review back to Claude</h3>
+  <div id="done-body"></div>
+  <div class="row">
+    <button class="btn btn-accept" id="done-confirm" type="button">Mark review done</button>
+    <button class="btn btn-edit" id="done-cancel" type="button">Keep reviewing</button>
+  </div>
+</div></div>
+
+<div id="lightbox" role="dialog" aria-modal="true">
+  <div id="lb-top">
+    <div id="lb-nav"><button id="lb-prev" type="button" aria-label="Previous frame">&#8592;</button><span id="lb-counter">1 / 1</span><button id="lb-next" type="button" aria-label="Next frame">&#8594;</button></div>
+    <span id="lb-label"></span>
+    <span id="lb-hint">&#8592; / &#8594; frames &bull; drag to crop &bull; Enter use</span>
+  </div>
+  <canvas id="crop-canvas"></canvas>
+  <div id="lb-actions">
+    <button class="lb-btn" id="draw-btn" type="button">Draw on crop &#8594;</button>
+    <button class="lb-btn" id="recrop-btn" type="button">&#8592; Re-crop</button>
+    <button class="lb-btn" id="clearmarks-btn" type="button">Clear marks</button>
+    <button class="lb-btn" id="continue-btn" type="button">Use frame &#8594;</button>
+    <button class="lb-btn" id="clear-btn" type="button">Clear crop</button>
+    <button class="lb-btn" id="cancel-btn" type="button">&#10005; Cancel</button>
+  </div>
+</div>
+<div id="toast" role="status"></div>
+<div class="hint" id="hintbar"></div>
+
+<script type="application/json" id="review-data">__REVIEW_DATA__</script>
+<script>
+{
+const DATA = JSON.parse(document.getElementById('review-data').textContent);
+const BASE = DATA.issues || [];
+const BY_ID = Object.fromEntries(BASE.map(i => [i.id, i]));
+const REASONS = DATA.reasons || [];
+const $ = id => document.getElementById(id);
+
+let DEC = {};          // iss_id -> decision (artifact db: decisions/<iss_id>)
+let FRAMES = {};       // iss_id -> {"anc_1/+00s.jpg": assetId} (db: frames/<iss_id>)
+let META = null;       // db: meta/session
+let db = null, assets = null;
+let dbState = 'connecting';   // connecting | slow | ready | offline | readonly | error
+let upload = null;            // {done,total,failed} while loading screenshots
+let currentIdx = 0, focusedFacet = 0, editing = false;
+
+// ── helpers ──
+function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function fmtTs(s){s=s||0;const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);
+  return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0');}
+function isTyping(){const t=document.activeElement;return t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT');}
+let toastTimer=null;
+function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',4000);}
+const canSave = () => dbState === 'ready';
+function assetUrl(issId,key){const id=(FRAMES[issId]||{})[key];return id?'/_blob/'+encodeURIComponent(id):null;}
+
+// ── effective state: staged issue + saved decision ──
+function eff(base){
+  const d = DEC[base.id];
+  const e = {...base, anchors: base.anchors.map(a => ({...a, pick: a.selected && !a.selected.local_only ? {offset:a.selected.offset} : null, localPick: !!(a.selected && a.selected.local_only)}))};
+  if(!d) return e;
+  if(d.fields) Object.assign(e, d.fields);
+  if(d.status) e.status = d.status;
+  e.reject_reason = d.reject_reason || null;
+  for(const a of e.anchors){
+    const da = d.anchors && d.anchors[a.id];
+    if(da){a.frame_status = da.frame_status; a.pick = da.frame_status==='selected' ? da : null; a.localPick = false;}
+  }
+  return e;
+}
+const ISSUES = () => BASE.map(eff);
+const resolved = iss => iss.anchors.every(a => a.frame_status==='selected' || a.frame_status==='skipped');
+function chipState(iss){
+  if(iss.status==='rejected') return 'rejected';
+  if(iss.status==='accepted'||iss.status==='edited') return resolved(iss) ? iss.status : 'partial';
+  return 'proposed';
+}
+function progress(list){
+  const kept = list.filter(i => i.status==='accepted'||i.status==='edited');
+  const ft = kept.reduce((n,i)=>n+i.anchors.length,0);
+  const fd = kept.reduce((n,i)=>n+i.anchors.filter(a=>a.frame_status==='selected'||a.frame_status==='skipped').length,0);
+  return {total:list.length, triaged:list.filter(i=>i.status!=='proposed').length, kept:kept.length, ft, fd,
+    complete: list.length>0 && list.every(i => i.status==='rejected' || ((i.status==='accepted'||i.status==='edited') && resolved(i)))};
+}
+function frameCounts(){
+  let need=0, have=0;
+  for(const i of BASE) for(const a of i.anchors) for(const c of a.candidates){need++; if((FRAMES[i.id]||{})[c.key]) have++;}
+  return {need, have};
+}
+
+// ── saving: one document per issue, one write at a time per document ──
+const chains = {};
+function saveDecision(id, mutate){
+  if(!canSave()){toast(dbState==='readonly'?'View-only access: decisions are not saved.':'Not connected yet: decisions are paused.');return false;}
+  const base = BY_ID[id];
+  const cur = DEC[id] ? structuredClone(DEC[id]) : {status: base.status, reject_reason: base.reject_reason || null, anchors:{}};
+  cur.anchors = cur.anchors || {};
+  mutate(cur);
+  cur.updated_at = new Date().toISOString();
+  cur.fingerprint = DATA.fingerprint;
+  DEC = {...DEC, [id]: cur};
+  render();
+  chains[id] = (chains[id] || Promise.resolve()).then(() => db.doc('decisions/' + id).set(cur)).catch(err => {
+    const code = err && err.code;
+    if(code==='invalid_argument'){dbState='readonly';renderBanner();}
+    toast('Could not save (' + (code || 'error') + '). Your last change may be lost.');
+  });
+  return true;
+}
+
+// ── header, banner, nav ──
+function renderTop(list){
+  const p = progress(list);
+  $('sess').textContent = DATA.session_id || DATA.project || '';
+  $('summary').textContent = `${p.triaged}/${p.total} triaged · ${p.kept} kept · ${p.fd}/${p.ft} frames` + (p.complete ? ' · complete' : '');
+  $('done-btn').disabled = !canSave();
+  $('done-btn').textContent = META && META.complete ? 'Handed back ✓' : 'Done: hand back to Claude';
+  $('load-btn').disabled = !assets || !canSave() || !!upload;
+}
+function renderBanner(){
+  const b = [];
+  const st = {
+    connecting: ['note', 'Connecting to saved decisions…'],
+    slow: ['note warn', "Saved decisions can't be reached yet. Changes are paused until the connection returns."],
+    offline: ['note err', "This view can't save decisions (signed out, or opened outside claude.ai). It is read-only."],
+    readonly: ['note warn', 'You have view-only access. Ask the owner for Contributor access to record decisions.'],
+    error: ['note err', 'The connection to saved decisions was lost. Reload the page to reconnect.'],
+  }[dbState];
+  if(st) b.push(`<div class="${st[0]}">${esc(st[1])}</div>`);
+  const fc = frameCounts();
+  if(upload){
+    const pct = upload.total ? Math.round(100*upload.done/upload.total) : 0;
+    b.push(`<div class="note">Uploading screenshots: ${upload.done} of ${upload.total}${upload.failed?` · ${upload.failed} failed`:''}<div class="meter"><i style="width:${pct}%"></i></div></div>`);
+  } else if(dbState==='ready' && fc.have < fc.need){
+    b.push(assets
+      ? `<div class="note warn">Screenshots loaded: ${fc.have} of ${fc.need}. Click <b>Load screenshots</b> and choose this folder on your computer: <code>${esc(DATA.frames_folder)}</code></div>`
+      : `<div class="note warn">Screenshots loaded: ${fc.have} of ${fc.need}. Only the page's owner or an Editor can load them.</div>`);
+  }
+  if(META && META.complete) b.push(`<div class="note ok">Marked done ${esc((META.at||'').slice(0,16).replace('T',' '))}. Tell Claude to sync this review. Later changes here are still picked up on the next sync.</div>`);
+  $('banner').innerHTML = b.join('');
+}
+function renderNav(list){
+  $('nav').innerHTML = list.map((iss,idx) =>
+    `<button type="button" class="chip ${chipState(iss)}${idx===currentIdx?' active':''}" data-idx="${idx}" title="${esc(iss.title)}">${esc(iss.label||iss.id)}</button>`).join('');
+}
+
+// ── card ──
+function render(){
+  const list = ISSUES();
+  renderTop(list); renderBanner(); renderNav(list);
+  const card = $('card');
+  if(!list.length){card.innerHTML='<div class="empty">This session has no issues.</div>';setHint();return;}
+  if(currentIdx >= list.length) currentIdx = list.length - 1;
+  const iss = list[currentIdx];
+  if(editing){renderEdit(iss);return;}
+  const cs = chipState(iss), dis = canSave() ? '' : ' disabled';
+  const ul = arr => '<ul>' + (arr||[]).map(x => `<li>${esc(x)}</li>`).join('') + '</ul>';
+  let h = `<div class="cardhead"><span class="idline">${esc(iss.label||iss.id)}</span><span class="statusbadge sb-${cs}">${cs}</span>`
+    + `<h2 class="title">${esc(iss.title||'(untitled)')}</h2></div>`
+    + `<div class="meta"><span class="sev ${esc(iss.severity)}">${esc(iss.severity)}</span> · ${esc((iss.categories||[]).join(', '))}`
+    + (iss.affected_area ? ` · ${esc(iss.affected_area)}` : '')
+    + (iss.status==='rejected' ? ` · <span style="color:var(--red)">rejected${iss.reject_reason?': '+esc(iss.reject_reason):''}</span>` : '') + `</div>`
+    + `<div class="gate3"><button type="button" class="btn btn-accept" data-act="accept"${dis}>✓ Accept<span class="k">A</span></button>`
+    + `<button type="button" class="btn btn-reject" data-act="reject"${dis}>✗ Reject<span class="k">R</span></button>`
+    + `<button type="button" class="btn btn-edit" data-act="edit"${dis}>✎ Edit<span class="k">E</span></button></div>`
+    + `<div class="observed"><div class="lab">OBSERVED</div>${ul(iss.observed)}</div>`
+    + `<div class="evidence"><div class="lab">EVIDENCE</div>` + iss.anchors.map(a => `<div class="ev-quote">&ldquo;${esc(a.quote)}&rdquo;<span class="ts">@${fmtTs(a.ts_seconds)}</span></div>`).join('') + `</div>`
+    + `<div class="expected"><div class="lab">EXPECTED</div>${ul(iss.expected)}</div>`
+    + `<div class="facets"><div class="lab">SCREENSHOTS · ${iss.anchors.length} facet${iss.anchors.length>1?'s':''}</div>`;
+  iss.anchors.forEach((a,fi) => {
+    const fs = a.frame_status;
+    const sl = {pending:'pending: pick a frame', selected:'✓ selected', skipped:'no screenshot'}[fs] || fs;
+    h += `<div class="facet${fi===focusedFacet?' focused':''}"><div class="cap">${esc(a.caption||'(facet)')}<span class="ts">@${fmtTs(a.ts_seconds)}</span></div>`
+      + `<div class="fstat ${esc(fs)}">${sl}${a.localPick?' (chosen earlier in the local console)':''}</div>`;
+    if(a.pick) h += `<div class="savedshot"><div class="lab">SAVED</div><canvas class="pv" data-fi="${fi}" width="10" height="10"></canvas></div>`;
+    h += `<div class="strip">`;
+    if(!a.candidates.length) h += `<div class="cand missing">no frames<br>@${fmtTs(a.ts_seconds)}</div>`;
+    a.candidates.forEach((c,ci) => {
+      const url = assetUrl(iss.id, c.key);
+      const sel = a.pick && a.pick.offset === c.offset;
+      h += url
+        ? `<button type="button" class="cand${sel?' sel':''}" data-fi="${fi}" data-off="${c.offset}" title="View full size · ${ci+1} to pick"><span class="num">${ci+1}</span><img loading="lazy" src="${url}" alt="Frame +${c.offset}s"><span class="off">+${c.offset}s${ci===0?' · default':''}</span></button>`
+        : `<div class="cand missing">+${c.offset}s<br>not loaded</div>`;
+    });
+    h += `</div><button type="button" class="skipbtn" data-skip="${fi}"${dis}>No screenshot for this facet</button></div>`;
+  });
+  card.innerHTML = h + `</div>`;
+  card.querySelectorAll('canvas.pv').forEach(cv => drawPreview(cv, iss, iss.anchors[+cv.dataset.fi]));
+  setHint();
+}
+function setHint(){
+  $('hintbar').innerHTML = editing
+    ? '<b>Esc</b> cancel edit · <b>Ctrl+Enter</b> save'
+    : '<b>A</b> accept · <b>R</b> reject · <b>E</b> edit · <b>J/K</b> prev/next · <b>1-6</b> pick on focused facet · <b>Tab</b> next facet · <b>Enter</b> accept + next';
+}
+function drawPreview(cv, iss, a){
+  const cand = a.candidates.find(c => c.offset === a.pick.offset);
+  const url = cand && assetUrl(iss.id, cand.key);
+  if(!url){cv.replaceWith(Object.assign(document.createElement('div'),{className:'fstat',textContent:'(screenshot not loaded)'}));return;}
+  const img = new Image();
+  img.onload = () => {
+    const W=img.naturalWidth, H=img.naturalHeight, c=a.pick.crop;
+    const sx=c?c.l*W:0, sy=c?c.t*H:0, sw=c?(c.r-c.l)*W:W, sh=c?(c.b-c.t)*H:H;
+    const k = Math.min(340/sw, 220/sh, 1);
+    cv.width=Math.round(sw*k); cv.height=Math.round(sh*k);
+    const x = cv.getContext('2d'); x.drawImage(img,sx,sy,sw,sh,0,0,cv.width,cv.height);
+    paintStrokes(x, a.pick.strokes, a.pick.sw, cv.width, cv.height);
+  };
+  img.src = url;
+}
+function paintStrokes(ctx, strokes, sw, W, H){
+  if(!strokes || !strokes.length) return;
+  ctx.strokeStyle='#ef4444'; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.lineWidth=Math.max(1,(sw||0.004)*W);
+  for(const s of strokes){if(s.length<2)continue;ctx.beginPath();ctx.moveTo(s[0][0]*W,s[0][1]*H);for(let i=1;i<s.length;i++)ctx.lineTo(s[i][0]*W,s[i][1]*H);ctx.stroke();}
+}
+
+// ── edit ──
+function renderEdit(iss){
+  const inp=(id,lab,val)=>`<div class="edrow"><label for="${id}">${lab}</label><input id="${id}" type="text" value="${esc(val)}"></div>`;
+  const ta=(id,lab,val,rows)=>`<div class="edrow"><label for="${id}">${lab}</label><textarea id="${id}" rows="${rows}">${esc(val)}</textarea></div>`;
+  let h = `<div class="cardhead"><span class="idline">${esc(iss.label||iss.id)}: editing</span></div><div class="editul">`;
+  h += inp('e-title','Title',iss.title||'');
+  h += `<div class="edrow"><label for="e-severity">Severity</label><select id="e-severity">${DATA.severities.map(s=>`<option${s===iss.severity?' selected':''}>${esc(s)}</option>`).join('')}</select></div>`;
+  h += `<div class="edrow"><label>Categories (1–2)</label><div class="cats">${DATA.categories.map(c=>`<label><input type="checkbox" class="e-cat" value="${esc(c)}"${(iss.categories||[]).includes(c)?' checked':''}>${esc(c)}</label>`).join('')}</div></div>`;
+  h += inp('e-affected_area','Affected area',iss.affected_area||'');
+  h += ta('e-observed','Observed (one per line)',(iss.observed||[]).join('\n'),3);
+  h += ta('e-expected','Expected (one per line)',(iss.expected||[]).join('\n'),3);
+  h += ta('e-notes','Notes (one per line)',(iss.notes||[]).join('\n'),2);
+  h += `<div class="editbar"><button type="button" class="btn btn-accept" id="save-edit">Save edits</button><button type="button" class="btn btn-edit" id="cancel-edit">Cancel</button></div></div>`;
+  $('card').innerHTML = h;
+  $('save-edit').onclick = saveEdit; $('cancel-edit').onclick = cancelEdit;
+  $('e-title').focus(); setHint();
+}
+function enterEdit(){if(editing||!canSave())return;editing=true;render();}
+function cancelEdit(){editing=false;render();}
+function saveEdit(){
+  const lines = v => v.split('\n').map(s=>s.trim()).filter(Boolean);
+  const cats = [...document.querySelectorAll('.e-cat:checked')].map(x=>x.value);
+  const title = $('e-title').value.trim();
+  if(!title){toast('A title is required.');return;}
+  if(!cats.length){toast('Pick at least one category.');return;}
+  const fields = {title, severity:$('e-severity').value, categories:cats, affected_area:$('e-affected_area').value.trim(),
+    observed:lines($('e-observed').value), expected:lines($('e-expected').value), notes:lines($('e-notes').value)};
+  const id = BASE[currentIdx].id;
+  editing = false;
+  saveDecision(id, d => {d.fields = fields; if(d.status !== 'rejected') d.status = 'edited';});
+}
+
+// ── gate actions ──
+function curId(){return BASE[currentIdx].id;}
+function nextIdx(){const list=ISSUES();for(let i=currentIdx+1;i<list.length;i++)if(list[i].status==='proposed')return i;
+  for(let i=0;i<currentIdx;i++)if(list[i].status==='proposed')return i;return Math.min(currentIdx+1,list.length-1);}
+function accept(advance){
+  const id = curId(), hasFrames = BASE[currentIdx].anchors.some(a => a.candidates.length);
+  if(!saveDecision(id, d => {d.status = d.fields ? 'edited' : (d.status==='edited' ? 'edited' : 'accepted'); d.reject_reason = null;})) return;
+  if(advance || !hasFrames){currentIdx=nextIdx();focusedFacet=0;render();}
+}
+function reject(reason){
+  closeModal('reasons');
+  if(!saveDecision(curId(), d => {d.status='rejected'; d.reject_reason = reason || null;})) return;
+  currentIdx=nextIdx();focusedFacet=0;render();
+}
+function pickFrame(fi, offset, crop, strokes, sw){
+  const a = BASE[currentIdx].anchors[fi]; focusedFacet = fi;
+  saveDecision(curId(), d => {d.anchors[a.id] = {frame_status:'selected', offset, crop: crop||null, strokes: strokes||null, sw: sw||null};});
+}
+function skipFacet(fi){
+  const a = BASE[currentIdx].anchors[fi]; focusedFacet = fi;
+  saveDecision(curId(), d => {d.anchors[a.id] = {frame_status:'skipped', offset:null, crop:null, strokes:null, sw:null};});
+}
+function openReasons(){
+  if(!canSave())return;
+  $('reason-opts').innerHTML = REASONS.map((r,i)=>`<button type="button" class="opt" data-reason="${esc(r)}"><span class="key">${i+1}</span>${esc(r)}</button>`).join('');
+  $('reasons').classList.add('open');
+}
+const isOpen = id => $(id).classList.contains('open');
+function closeModal(id){$(id).classList.remove('open');}
+
+// ── clicks (delegated) ──
+$('nav').addEventListener('click', e => {const b=e.target.closest('.chip');if(b&&!editing){currentIdx=+b.dataset.idx;focusedFacet=0;render();}});
+$('card').addEventListener('click', e => {
+  const act = e.target.closest('[data-act]');
+  if(act){({accept:()=>accept(false), reject:openReasons, edit:enterEdit})[act.dataset.act]();return;}
+  const cand = e.target.closest('.cand[data-off]');
+  if(cand){openLightbox(+cand.dataset.fi, +cand.dataset.off);return;}
+  const sk = e.target.closest('[data-skip]');
+  if(sk) skipFacet(+sk.dataset.skip);
+});
+$('reason-opts').addEventListener('click', e => {const o=e.target.closest('.opt');if(o)reject(o.dataset.reason);});
+
+// ── keyboard ──
+document.addEventListener('keydown', e => {
+  if(isOpen('lightbox')){lbKey(e);return;}
+  if(isOpen('done')){if(e.key==='Escape')closeModal('done');return;}
+  if(isOpen('reasons')){
+    if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();reject(null);return;}
+    const n=parseInt(e.key,10);if(n>=1&&n<=REASONS.length){e.preventDefault();reject(REASONS[n-1]);}
+    return;
+  }
+  if(editing||isTyping()){
+    if(e.key==='Escape'){if(editing)cancelEdit();else document.activeElement.blur();}
+    if(editing&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();saveEdit();}
+    return;
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey||!BASE.length)return;
+  const k=e.key.toLowerCase();
+  if(k==='a'){e.preventDefault();accept(false);}
+  else if(k==='r'){e.preventDefault();openReasons();}
+  else if(k==='e'){e.preventDefault();enterEdit();}
+  else if(k==='j'){e.preventDefault();currentIdx=Math.min(currentIdx+1,BASE.length-1);focusedFacet=0;render();}
+  else if(k==='k'){e.preventDefault();currentIdx=Math.max(currentIdx-1,0);focusedFacet=0;render();}
+  else if(e.key==='Tab'){e.preventDefault();const n=BASE[currentIdx].anchors.length;if(n){focusedFacet=(focusedFacet+1)%n;render();}}
+  else if(e.key==='Enter'&&!e.target.closest('button')){e.preventDefault();accept(true);}
+  else if(e.key>='1'&&e.key<='6'){
+    const a=BASE[currentIdx].anchors[focusedFacet];const c=a&&a.candidates[+e.key-1];
+    if(c&&assetUrl(BASE[currentIdx].id,c.key)){e.preventDefault();pickFrame(focusedFacet,c.offset);}
+  }
+});
+
+// ── lightbox: crop + draw (coordinates saved normalised 0..1) ──
+const canvas=$('crop-canvas'), cctx=canvas.getContext('2d');
+let lb={fi:0,offset:0,img:new Image(),mode:'crop'}, cropStart=null, cropEnd=null, dragging=false, drawCrop=null, strokes=[], cur=null;
+function fitCanvas(w,h){const s=Math.min(window.innerWidth*0.9/w,window.innerHeight*0.68/h,1);canvas.width=Math.round(w*s);canvas.height=Math.round(h*s);}
+function openLightbox(fi, offset){
+  const iss=BASE[currentIdx], a=iss.anchors[fi], ci=a.candidates.findIndex(c=>c.offset===offset), c=a.candidates[ci];
+  const url=c&&assetUrl(iss.id,c.key); if(!url)return;
+  lb={fi,offset,img:new Image(),mode:'crop'}; focusedFacet=fi;
+  cropStart=cropEnd=null;dragging=false;drawCrop=null;strokes=[];cur=null;
+  $('lb-label').textContent=(a.caption||'')+'  +'+offset+'s';
+  $('lb-counter').textContent=(ci+1)+' / '+a.candidates.length;
+  $('lb-nav').style.visibility=a.candidates.length>1?'visible':'hidden';
+  $('lightbox').classList.add('open'); modeUI();
+  lb.img.onload=()=>{fitCanvas(lb.img.naturalWidth,lb.img.naturalHeight);drawCrop0();};
+  lb.img.src=url;
+}
+function closeLightbox(){closeModal('lightbox');}
+function navLb(d){const a=BASE[currentIdx].anchors[lb.fi];const n=a.candidates.length;if(n<2)return;
+  const i=a.candidates.findIndex(c=>c.offset===lb.offset);openLightbox(lb.fi,a.candidates[(i+d+n)%n].offset);}
+function lbKey(e){
+  if(e.key==='Escape'){closeLightbox();}
+  else if(e.key==='ArrowLeft'){e.preventDefault();navLb(-1);}
+  else if(e.key==='ArrowRight'){e.preventDefault();navLb(1);}
+  else if(e.key==='Enter'){e.preventDefault();useFrame();}
+}
+function cropPx(){ // crop in natural pixels of the displayed image
+  if(!cropStart||!cropEnd)return null;
+  const sx=lb.img.naturalWidth/canvas.width, sy=lb.img.naturalHeight/canvas.height;
+  const l=Math.min(cropStart.x,cropEnd.x)*sx,t=Math.min(cropStart.y,cropEnd.y)*sy,r=Math.max(cropStart.x,cropEnd.x)*sx,b=Math.max(cropStart.y,cropEnd.y)*sy;
+  if(r-l<8||b-t<8)return null; return {l,t,r,b};
+}
+const r4 = v => Math.round(Math.min(1,Math.max(0,v))*10000)/10000;
+function norm(px){const W=lb.img.naturalWidth,H=lb.img.naturalHeight;return px?{l:r4(px.l/W),t:r4(px.t/H),r:r4(px.r/W),b:r4(px.b/H)}:null;}
+function modeUI(){
+  const d=lb.mode==='draw';
+  $('clear-btn').style.display=d?'none':''; $('recrop-btn').style.display=d?'':'none'; $('clearmarks-btn').style.display=d?'':'none';
+  $('draw-btn').style.display=(!d&&cropPx())?'':'none'; canvas.style.borderColor=d?'#7c3aed':'#333';
+}
+function drawCrop0(){
+  cctx.clearRect(0,0,canvas.width,canvas.height);cctx.drawImage(lb.img,0,0,canvas.width,canvas.height);
+  if(cropStart&&cropEnd){const x=Math.min(cropStart.x,cropEnd.x),y=Math.min(cropStart.y,cropEnd.y),w=Math.abs(cropEnd.x-cropStart.x),h=Math.abs(cropEnd.y-cropStart.y);
+    cctx.save();cctx.fillStyle='rgba(0,0,0,.55)';cctx.fillRect(0,0,canvas.width,canvas.height);
+    const sx=lb.img.naturalWidth/canvas.width,sy=lb.img.naturalHeight/canvas.height;
+    cctx.drawImage(lb.img,x*sx,y*sy,w*sx,h*sy,x,y,w,h);cctx.strokeStyle='#60a5fa';cctx.lineWidth=2;cctx.strokeRect(x,y,w,h);cctx.restore();}
+  modeUI();
+}
+function drawDraw(){
+  const c=drawCrop;cctx.clearRect(0,0,canvas.width,canvas.height);cctx.drawImage(lb.img,c.l,c.t,c.r-c.l,c.b-c.t,0,0,canvas.width,canvas.height);
+  cctx.strokeStyle='#ef4444';cctx.lineWidth=3;cctx.lineCap='round';cctx.lineJoin='round';
+  for(const s of strokes){if(s.length<2)continue;cctx.beginPath();cctx.moveTo(s[0].x,s[0].y);for(let i=1;i<s.length;i++)cctx.lineTo(s[i].x,s[i].y);cctx.stroke();}
+}
+function pt(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);const p=pt(e);
+  if(lb.mode==='draw'){cur=[p];strokes.push(cur);}else{cropStart=p;cropEnd={...p};dragging=true;}});
+canvas.addEventListener('pointermove',e=>{const p=pt(e);
+  if(lb.mode==='draw'){if(cur){const q=cur[cur.length-1];if(Math.hypot(p.x-q.x,p.y-q.y)>=2){cur.push(p);drawDraw();}}}
+  else if(dragging){cropEnd=p;drawCrop0();}});
+canvas.addEventListener('pointerup',()=>{dragging=false;cur=null;if(lb.mode==='crop')modeUI();});
+$('draw-btn').onclick=()=>{const c=cropPx();if(!c)return;drawCrop=c;lb.mode='draw';fitCanvas(c.r-c.l,c.b-c.t);modeUI();drawDraw();};
+$('recrop-btn').onclick=()=>{lb.mode='crop';drawCrop=null;strokes=[];fitCanvas(lb.img.naturalWidth,lb.img.naturalHeight);drawCrop0();};
+$('clearmarks-btn').onclick=()=>{strokes=[];drawDraw();};
+$('clear-btn').onclick=()=>{cropStart=cropEnd=null;drawCrop0();};
+$('cancel-btn').onclick=closeLightbox;
+$('lb-prev').onclick=()=>navLb(-1); $('lb-next').onclick=()=>navLb(1);
+$('continue-btn').onclick=useFrame;
+function useFrame(){
+  if(!canSave()){toast('Not connected: the pick was not saved.');return;}
+  if(lb.mode==='draw'){
+    const s=strokes.filter(x=>x.length>1).map(x=>x.map(p=>[r4(p.x/canvas.width),r4(p.y/canvas.height)]));
+    pickFrame(lb.fi, lb.offset, norm(drawCrop), s.length?s:null, s.length?r4(3/canvas.width):null);
+  } else {
+    pickFrame(lb.fi, lb.offset, norm(cropPx()));
+  }
+  closeLightbox();
+}
+
+// ── screenshots: the reviewer uploads the staged frames folder ──
+$('load-btn').onclick=()=>{if(assets&&canSave())$('folder').click();};
+$('folder').addEventListener('change', async e => {
+  const files=[...e.target.files].filter(f=>/\.jpe?g$/i.test(f.name)); e.target.value='';
+  const byIss={};
+  for(const f of files){
+    const parts=(f.webkitRelativePath||f.name).split('/'); if(parts.length<3)continue;
+    const iss=parts[parts.length-3], key=parts.slice(-2).join('/');
+    if(!BY_ID[iss]||(FRAMES[iss]||{})[key])continue;
+    if(!BY_ID[iss].anchors.some(a=>a.candidates.some(c=>c.key===key)))continue;
+    (byIss[iss]=byIss[iss]||[]).push({f,key});
+  }
+  const total=Object.values(byIss).reduce((n,a)=>n+a.length,0);
+  if(!total){toast(files.length?'Nothing new to load from that folder.':'No JPEG frames found. Choose the frames folder named in the banner.');return;}
+  upload={done:0,total,failed:0}; render();
+  for(const [iss,items] of Object.entries(byIss)){
+    const map={...(FRAMES[iss]||{})};
+    let i=0;
+    const worker=async()=>{while(i<items.length){const it=items[i++];
+      try{const r=await assets.upload(it.f);map[it.key]=r.id;}catch(err){upload.failed++;}
+      upload.done++;renderBanner();}};
+    await Promise.all([worker(),worker(),worker(),worker()]);
+    try{await db.doc('frames/'+iss).set({map});FRAMES={...FRAMES,[iss]:map};}
+    catch(err){toast('Could not record uploaded frames ('+(err&&err.code||'error')+').');}
+  }
+  const failed=upload.failed; upload=null; render();
+  toast(failed?`Loaded with ${failed} failures. Load the folder again to retry.`:'Screenshots loaded.');
+});
+
+// ── done ──
+$('done-btn').onclick=()=>{
+  if(!canSave())return;
+  const p=progress(ISSUES());
+  const left=[];
+  if(p.triaged<p.total)left.push(`${p.total-p.triaged} issue(s) not triaged`);
+  if(p.fd<p.ft)left.push(`${p.ft-p.fd} kept facet(s) without a screenshot decision`);
+  $('done-body').innerHTML=`<p>${p.kept} of ${p.total} issues kept. Claude reads these decisions when you ask it to sync this review.</p>`
+    + (left.length?`<p style="color:var(--amber)">Still open: ${esc(left.join('; '))}. Untriaged issues stay proposed and are left out of tickets.</p>`:'<p style="color:var(--green)">Everything is triaged.</p>')
+    + `<p>Then, in Claude Code, run <code>/video-to-jira:start ${esc(DATA.project)}</code>.</p>`;
+  $('done').classList.add('open'); $('done-confirm').focus();
+};
+$('done-cancel').onclick=()=>closeModal('done');
+$('done-confirm').onclick=async()=>{
+  closeModal('done');
+  try{await db.doc('meta/session').set({complete:true, at:new Date().toISOString(), fingerprint:DATA.fingerprint});toast('Marked done. Claude can sync now.');}
+  catch(err){toast('Could not mark done ('+(err&&err.code||'error')+').');}
+};
+
+// ── connect ──
+(function init(){
+  const first=BASE.findIndex(i=>i.status==='proposed'); currentIdx=first<0?0:first;
+  render();
+  if(typeof window.claude==='undefined'||!window.claude.use){dbState='offline';render();return;}
+  const timer=setTimeout(()=>{if(dbState==='connecting'){dbState='slow';render();}},10000);
+  const fail=err=>{clearTimeout(timer);dbState=(err&&err.code==='revoked')?'error':(dbState==='ready'?'error':'offline');render();};
+  claude.use('db').then(d=>{
+    if(!d){clearTimeout(timer);dbState='offline';render();return;}
+    db=d;
+    db.collection('decisions').onSnapshot(s=>{
+      const next={}; s.docs.forEach(x=>{next[x.id]=x.data();}); DEC=next;
+      if(!s.metadata.fromCache&&(dbState==='connecting'||dbState==='slow')){clearTimeout(timer);dbState='ready';}
+      if(!editing)render();
+    },fail);
+    db.collection('frames').onSnapshot(s=>{const next={};s.docs.forEach(x=>{next[x.id]=(x.data()||{}).map||{};});FRAMES=next;if(!editing)render();},fail);
+    db.doc('meta/session').onSnapshot(s=>{META=s.exists?s.data():null;if(!editing)render();},()=>{});
+    claude.use('user').then(u=>u&&u.can&&u.can('data.write')).then(w=>{if(w===false){dbState='readonly';render();}}).catch(()=>{});
+  }).catch(fail);
+  claude.use('assets').then(a=>{assets=a;render();}).catch(()=>{});
+})();
+}
+</script>
+</body>
+</html>

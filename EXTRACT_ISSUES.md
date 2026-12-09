@@ -1,7 +1,6 @@
 # extract-issues — transcript → grounded `issues.json` (Phase 2, Step 4)
 
-The automated path from a cleaned transcript to a schema-v2 `issues.json`. Replaces
-the throwaway `build_fixture.py`. This is a **four-pass agent workflow** wrapped
+The automated path from a cleaned transcript to a schema-v2 `issues.json`. This is a **four-pass agent workflow** wrapped
 around a deterministic harness (`extract_issues.py`):
 
 | Pass | Name | Owner | What it does |
@@ -68,7 +67,8 @@ candidates never set timestamps.
   start of the cue it begins in. If it can't find the quote, the run fails — so
   copy the quote straight from the window text, don't paraphrase.
 - **`title` is required and must be scannable.** A title-less issue fails Pass 4.
-  Style/quality bar: the 44 titles in `build_fixture.py` `TITLES`.
+  Style/quality bar: a short noun phrase naming the screen and the defect,
+  e.g. "Schedule grid hides overnight shifts", not "Issue with schedule".
 - `line_hint` (optional) is the `[Lnnn]` from the window; it disambiguates a
   phrase the tester repeats. `transcript_ref` (optional) sets a wider context
   span — otherwise the harness uses the tight matched-cue span.
@@ -80,8 +80,9 @@ candidates never set timestamps.
 For each window from `extract_issues.py windows`:
 - Treat as an issue any line where the tester says it's wrong / broken / confusing
   / inconsistent / should-be-different, plus silent failures and called-out edge
-  cases (see `projects/2-clipboard-20260604/input/llm_prompt.md` for the trigger
-  list and the S0–S4 rubric + 7-category enum — both are authoritative).
+  cases (the trigger
+  list, the S0–S4 rubric and the 7-category enum in `skills/process-session/SKILL.md`
+  are authoritative).
 - One verbatim `quote` per anchor. If unsure it's a real defect, still include it
   and set `"confidence": "Low"` — recall first; the human and the audit prune.
 - Windows overlap by design; a defect described across a boundary will appear

@@ -861,6 +861,24 @@ class ReviewHandler(BaseHTTPRequestHandler):
 # Entry point
 # ---------------------------------------------------------------------------
 
+DEFAULT_PORT = 8765
+PORT_SCAN = 20          # try port .. port+19 before giving up
+
+
+def bind_server(handler, port, *, attempts=PORT_SCAN, host="localhost"):
+    """Bind the first free port in [port, port+attempts). Returns (server, port).
+
+    A second console (or any other local service) on the configured port used to
+    crash the launch; scanning forward keeps the one-command start working."""
+    last = None
+    for p in range(port, port + attempts):
+        try:
+            return HTTPServer((host, p), handler), p
+        except OSError as e:            # EADDRINUSE / WSAEADDRINUSE (10048)
+            last = e
+    raise SystemExit(f"No free port in {port}-{port + attempts - 1}: {last}")
+
+
 def main(argv=None):
     import sys
     argv = argv if argv is not None else sys.argv[1:]
@@ -881,11 +899,9 @@ def main(argv=None):
         raise SystemExit("issues.json is invalid:\n  - " + "\n  - ".join(errs))
     print(f"Loaded {len(visible_issues(doc))} issues from {issues_path}", flush=True)
 
-    DEFAULT_PORT = 8765
     port = cfg.get("server_port", DEFAULT_PORT)
-
     handler = functools.partial(ReviewHandler, issues_path)
-    server = HTTPServer(("localhost", port), handler)
+    server, port = bind_server(handler, port)
     url = f"http://localhost:{port}"
     # flush: under a background/non-TTY launch stdout is block-buffered, so
     # without this the URL never appears until the server exits.

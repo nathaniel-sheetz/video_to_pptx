@@ -451,3 +451,22 @@ if __name__ == "__main__":
             traceback.print_exc()
     print(f"\n{passed} passed, {failed} failed, {len(tests)} total")
     raise SystemExit(1 if failed else 0)
+
+
+# ── port fallback ───────────────────────────────────────────────────────────
+
+def test_bind_server_skips_a_busy_port():
+    import socket
+    from http.server import BaseHTTPRequestHandler
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind(("localhost", 0))
+    blocker.listen(1)
+    busy = blocker.getsockname()[1]
+    try:
+        server, port = br.bind_server(BaseHTTPRequestHandler, busy, attempts=5)
+        try:
+            assert port != busy and busy < port < busy + 5
+        finally:
+            server.server_close()
+    finally:
+        blocker.close()

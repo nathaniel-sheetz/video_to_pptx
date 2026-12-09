@@ -147,6 +147,66 @@ def test_scaffold_config_errors_on_zero_or_multiple_videos():
             os.chdir(cwd)
 
 
+def test_scaffold_config_accepts_video_outside_project_and_sets_jira_site():
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            rec_dir = os.path.join(d, "recordings")
+            os.makedirs(rec_dir)
+            video = os.path.join(rec_dir, "s.mp4")
+            open(video, "w").close()
+            _, cfg = config.scaffold_config("fresh", video=video)
+            assert cfg["video_path"] == video.replace(os.sep, "/")
+            assert cfg["jira_site"] == config.DEFAULT_JIRA_SITE
+            assert "template_path" not in cfg and "output_pptx" not in cfg
+        finally:
+            os.chdir(cwd)
+
+
+def test_scaffold_config_rejects_missing_explicit_video():
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            try:
+                config.scaffold_config("fresh", video="nope/missing.mp4")
+                assert False, "expected FileNotFoundError"
+            except FileNotFoundError:
+                pass
+            assert not os.path.exists(os.path.join("projects", "fresh", "config.json"))
+        finally:
+            os.chdir(cwd)
+
+
+def test_find_input_video_falls_back_to_project_folder():
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            os.makedirs(os.path.join("projects", "p", "input"))
+            open(os.path.join("projects", "p", "rec.mov"), "w").close()
+            assert config.find_input_video("p") == "projects/p/rec.mov"
+        finally:
+            os.chdir(cwd)
+
+
+def test_import_transcript_copies_into_input():
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            src = os.path.join(d, "s.vtt")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write("WEBVTT\n")
+            dest = config.import_transcript("p", src)
+            assert dest == "projects/p/input/s.vtt"
+            assert open(dest, encoding="utf-8").read() == "WEBVTT\n"
+            assert config.import_transcript("p", dest) == dest   # already in place
+        finally:
+            os.chdir(cwd)
+
+
 # ---------------------------------------------------------------------------
 # Standalone runner (no pytest required)
 # ---------------------------------------------------------------------------

@@ -1,0 +1,11 @@
+{
+  "name": "video-to-jira",
+  "description": "Turn a usability-session recording and its VTT transcript into reviewed, evidence-backed Jira tickets. Review happens on a private claude.ai page.",
+  "version": "0.2.0",
+  "author": {
+    "name": "Nathaniel Sheetz"
+  },
+  "repository": "https://github.com/nathaniel-sheetz/video_to_jira",
+  "keywords": ["usability", "jira", "transcript", "review"],
+  "dependencies": ["pm-skills"]
+}

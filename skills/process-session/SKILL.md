@@ -1,19 +1,33 @@
 ---
 name: process-session
 description: >-
-  Process a usability-test session for a folder under projects/: clean the VTT,
-  extract issues from the transcript (autonomous 4-pass), extract candidate
-  frames, and launch the review console. Stops at the human review gate — does
-  NOT publish Jira tickets. Use when asked to process / run / start a session,
-  or to process a project's input folder. Phase B is the build-jira skill.
+  Process a usability-test session under projects/: clean the VTT, extract
+  issues from the transcript (autonomous 4-pass), extract candidate frames, and
+  publish the review page. Stops at the human review gate and does NOT create
+  Jira tickets. Usually invoked by the start skill; use directly when asked to
+  process or re-extract a session. Phase B is the build-jira skill.
+argument-hint: "<session>"
+allowed-tools:
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/init_project.py" *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/init_project.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/clean_vtt.py" *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/clean_vtt.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/extract_issues.py" *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/extract_issues.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/extract_frames.py" *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/extract_frames.py" *)
 ---
 
-# process-session — Phase A: input/ folder → live review console
+# process-session: Phase A, transcript to review page
 
-Run the pipeline for one project folder under `projects/`, from raw transcript to
-a running review server, then **stop** for the human to triage. All commands run
-from the repo root. Every script takes `--project <name>` (sugar for
-`projects/<name>/config.json`) — never copy a config to the repo root.
+Run the pipeline for one session under `./projects/`, from raw transcript to a
+published review page, then **stop** for the human to triage.
+
+- Run every command from the working folder (the folder that holds `projects/`).
+  The scripts live in `${CLAUDE_PLUGIN_ROOT}`.
+- Every script takes `--project <session>`, which resolves
+  `projects/<session>/config.json`.
+- If `python` is not found, use `python3`.
 
 ## Argument
 
@@ -27,15 +41,17 @@ ask which to process. Set `<project>` and proceed.
 If `projects/<project>/issues.json` already exists, read it. If any issue has a
 status other than `proposed` (i.e. `accepted` / `edited` / `rejected` / `merged_out`),
 it has been reviewed — re-extracting mints fresh `iss_*` ids and orphans picked
-frames. **Stop and confirm with the user** before overwriting. If it's all
-`proposed` or the file is absent, continue.
+frames. **Stop and confirm with the user** before overwriting. Also stop and
+confirm if `projects/<project>/review_artifact.json` exists: decisions on the
+review page are keyed to the current ids and would be orphaned. If it's all
+`proposed` and no review page exists, or the file is absent, continue.
 
 ### 0.5 Bootstrap the project config
 Every stage needs `projects/<project>/config.json`. A fresh project folder
 (only an `input/` dir) has none. If it's missing, scaffold it — this auto-detects
 the single video in `input/` and writes the standard config:
 ```
-python init_project.py --project <project>
+python "${CLAUDE_PLUGIN_ROOT}/init_project.py" --project <project>
 ```
 Confirm the printed `video_path` matches the recording. If `input/` has zero or
 multiple videos, the command errors — pass `--video <path>` to disambiguate. If
@@ -44,20 +60,20 @@ multiple videos, the command errors — pass `--video <path>` to disambiguate. I
 ### 1. Locate + clean the transcript
 Look in `projects/<project>/input/`. If a `.vtt` exists, clean it:
 ```
-python clean_vtt.py "projects/<project>/input/<name>.vtt"
+python "${CLAUDE_PLUGIN_ROOT}/clean_vtt.py" "projects/<project>/input/<name>.vtt"
 ```
 This writes `projects/<project>/input/<name>.txt`. If there's only a `.txt`, use it.
 Set `<txt>` = that transcript path.
 
 ### 2. Read the windows (extraction Pass 1 input)
 ```
-python extract_issues.py windows "<txt>" --text
+python "${CLAUDE_PLUGIN_ROOT}/extract_issues.py" windows "<txt>" --text
 ```
 Read the printed windows. They overlap by design; a defect that straddles a
 boundary appears whole in one window.
 
 ### 3. Extraction passes 1–3 (you, autonomous)
-Follow `EXTRACT_ISSUES.md` (the authoritative runbook). Run all three — do not
+Follow `${CLAUDE_PLUGIN_ROOT}/EXTRACT_ISSUES.md` (the authoritative runbook). Run all three — do not
 shortcut to a single read:
 - **Pass 1 — window-extract (recall).** For each window, emit a candidate for any
   line where the tester says something is wrong / broken / confusing / inconsistent /
@@ -112,7 +128,7 @@ write Unknown and quote what's known.
 
 ### 4. Assemble + validate (Pass 4, code — the hard gate)
 ```
-python extract_issues.py --project <project> assemble "projects/<project>/input/extracted_candidates.json" "<txt>"
+python "${CLAUDE_PLUGIN_ROOT}/extract_issues.py" --project <project> assemble "projects/<project>/input/extracted_candidates.json" "<txt>"
 ```
 (`--project`/`--config` work either before or after the `assemble` subcommand.)
 This grounds every quote to an authoritative `ts_seconds`, renumbers, validates the
@@ -123,30 +139,33 @@ write — fix the candidate and re-run. Confirm the printed
 
 ### 5. Extract candidate frames
 ```
-python extract_frames.py --project <project>
+python "${CLAUDE_PLUGIN_ROOT}/extract_frames.py" --project <project>
 ```
 Needs `ffmpeg` on PATH or `ffmpeg_path` set in the project config. Writes JPEGs under
 `projects/<project>/frames/<issue.id>/<anchor.id>/` and records `candidate_frames` per
 anchor. If ffmpeg is missing, report that and stop.
 
-### 6. Launch the review console (background)
-Start the server in the **background** (it's long-running):
-```
-python build_review.py --project <project>
-```
-Report the URL `http://localhost:8765` (or the project's `server_port`) and a one-line
-severity summary (count of issues by S-level).
+### 6. Publish the review page
+Invoke the `video-to-jira:review` skill in **publish** mode for `<project>`. It
+stages the page, publishes it as a private claude.ai artifact, and gives the user
+the link plus the frames folder to load. Include a one-line severity summary
+(count of issues by S-level).
 
-### 7. STOP — hand off to the human
-State plainly: Phase A is complete, the review console is running at the URL, and the
-user should triage issues (Gate 3: accept/reject/edit) and pick a screenshot per facet
-(Gate 5) in the browser. Tell them the exact follow-up to build the ticket series:
-**`/build-jira <project>`** (or just say "continue"). Phase B drafts tickets with
-`pm-skills:new-issue` and prepares their Jira field preview. The review decisions
-do not approve publication. HTML remains available via `/build-html <project>`
-when explicitly requested.
+If the artifacts tools are unavailable, use the review skill's **local** mode
+(the offline console on localhost) and say so.
+
+### 7. STOP: hand off to the human
+State plainly that Phase A is complete. The user should:
+- triage issues on the review page (accept, reject or edit);
+- pick a screenshot per facet;
+- click **Done**.
+
+Tell them the exact follow-up: **`/video-to-jira:start <project>`**. That syncs
+the decisions and drafts tickets with `pm-skills:new-issue`. Accepting an issue
+on the review page does not approve publishing it to Jira. An HTML report is
+available via `video-to-jira:build-html` when explicitly requested.
 
 ## Notes
 - Re-running over a reviewed `issues.json` is the main footgun — see step 0.
-- The rubric above is embedded here on purpose (the per-project `llm_prompt.md` is
-  gitignored and not present in every project).
+- The rubric above is the authoritative severity/category/trigger reference;
+  `EXTRACT_ISSUES.md` defers to it.
