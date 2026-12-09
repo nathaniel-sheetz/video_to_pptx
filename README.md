@@ -1,14 +1,16 @@
-# Video to PPTX
+# Video to Jira
 
-Turns a usability-session recording into a structured PowerPoint issue report. Given a video and a markdown file of timestamped issues, the toolchain extracts candidate frames, lets you pick and annotate the best screenshot for each issue, then assembles a slide deck from a `.pptx` template.
+Turns a usability-session recording into a series of Jira tickets. The toolchain extracts grounded issues and candidate frames, lets you review findings and annotate screenshots, then drafts one ticket per accepted issue using `pm-skills:new-issue`. The agent maps the approved drafts to live Jira fields and creates them through connected Atlassian tools. HTML reports and PowerPoint decks remain optional outputs.
 
 ---
 
-## Prerequisites (all steps)
+## Prerequisites
 
 - Python 3.11+
-- Dependencies: `pip install python-pptx Pillow`
-- `config.json` present at the repo root (copy from `projects/<name>/config.json`; see [Configuration](#configuration))
+- Frame review/HTML: `pip install Pillow`; optional PowerPoint: `pip install python-pptx`
+- Project config: `python init_project.py --project <name>` after adding the video
+- Pass `--project <name>` to each stage to select its config; the root `config.json` remains a legacy fallback
+- Ticket drafting: installed `pm-skills:new-issue`; publishing: connected Atlassian tools
 
 ---
 
@@ -37,7 +39,7 @@ Run the four-pass extraction workflow to produce `issues.json` from the session 
 python extract_issues.py windows projects/<session>/input/<transcript>.txt --text
 
 # After completing passes 1-3 and producing candidates.json, assemble and validate:
-python extract_issues.py assemble candidates.json projects/<session>/input/<transcript>.txt
+python extract_issues.py --project <session> assemble candidates.json projects/<session>/input/<transcript>.txt
 ```
 
 `assemble` reads `config.json` for `video_path`, `frame_offsets_seconds`, and `issues_path`, validates all candidates against schema v2, and writes `issues.json` atomically. Any ungrounded quote, missing title, or invalid enum aborts the write.
@@ -51,7 +53,7 @@ Set `issues_path` in `config.json` to point at the output `issues.json`.
 **Prerequisites:** `ffmpeg` on your `PATH` (or set `ffmpeg_path` in `config.json`).
 
 ```
-python extract_frames.py
+python extract_frames.py --project <session>
 ```
 
 Reads each issue's `ts_seconds` from `issues.json`, seeks to that position in the video, and captures frames at the offsets defined in `frame_offsets_seconds` (default: 0 s, +2 s, +5 s, +10 s, +20 s, +30 s). Skips rejected and merged-out issues. Already-extracted frames are skipped on re-runs; use `--force` to re-extract.
@@ -61,7 +63,7 @@ Reads each issue's `ts_seconds` from `issues.json`, seeks to that position in th
 ### Step 4 — Review and select screenshots
 
 ```
-python build_review.py
+python build_review.py --project <session>
 ```
 
 Starts a local HTTP server (default port 8765) and opens the review UI in your browser. Driven by `issues.json`. For each issue:
@@ -71,22 +73,45 @@ Starts a local HTTP server (default port 8765) and opens the review UI in your b
 
 The review console writes all decisions back to `issues.json` atomically. You can re-open the UI at any time to revise earlier picks.
 
-After review, export a self-contained HTML report:
+Optionally, export a self-contained HTML report after review:
 
 ```
-python html_export.py [path/to/issues.json] [-o report.html]
+python html_export.py --project <session> -o projects/<session>/output/report.html
 ```
 
 Embeds all selected screenshots as base64 and renders accepted/edited issues with evidence quotes and timestamps. Issues with incomplete frame selections appear in a warning banner.
 
 ---
 
-### Step 5 — Generate the PowerPoint
+### Step 5 — Draft and create Jira tickets
+
+After review, use `/build-jira <name>` (or ask the agent to continue with Jira
+tickets). The complete workflow is in [JIRA_WORKFLOW.md](JIRA_WORKFLOW.md).
+
+```sh
+# Prepare accepted/edited issues and their evidence for the skill:
+python jira_export.py --project <name>
+
+# After the agent drafts output/jira-drafts.json using pm-skills:new-issue:
+python jira_export.py --project <name> --drafts projects/<name>/output/jira-drafts.json
+```
+
+The result is `output/jira-tickets.md` plus `output/jira-tickets.json`, with
+Description, Acceptance Criteria and Release Note kept separate for Jira mapping.
+Drafts include source IDs, quotes, timestamps and screenshot references. The
+exporter rejects incomplete or stale batches and never makes network calls.
+
+The agent presents the drafts and destination field preview, then uses
+`pm-skills:new-issue` to create the confirmed batch and verify saved fields.
+Returned Jira keys are recorded against source issues for continuation. A reviewed
+finding is not automatically approved for publication.
+
+### Optional — Generate the PowerPoint
 
 **Prerequisites:** A `.pptx` template with named shapes matching the schema below (set `template_path` in `config.json`).
 
 ```
-python generate_pptx.py
+python generate_pptx.py --project <session>
 ```
 
 Duplicates the template's first slide once per issue, fills all named shapes, inserts the selected screenshot (applying any crop), then removes the blank template slide. Output is written to `output_pptx`.
@@ -108,24 +133,26 @@ Duplicates the template's first slide once per issue, fills all named shapes, in
 
 ## Adding a new project
 
-1. Create `projects/<project-name>/` with three subfolders: `input/`, `screenshots/`, `output/`.
+1. Create `projects/<project-name>/input/` (the pipeline creates `frames/` and `output/` as needed).
 2. Drop the video (`.mp4`) and optional `.vtt` into `input/`.
-3. Copy the config template below into `projects/<project-name>/config.json` and fill in the paths.
-4. Copy that config to the repo root to activate it: `cp projects/<project-name>/config.json config.json`.
+3. Run `python init_project.py --project <project-name>` to create its config.
+4. Pass `--project <project-name>` to each pipeline command.
 
-Everything under `projects/` is gitignored automatically. To switch between projects, copy the target project's `config.json` to the repo root.
+Everything under `projects/` is gitignored automatically. Select a different project with `--project`; no config copying is needed.
 
 ---
 
 ## Configuration
 
-`config.json` at the repo root controls all scripts. All paths are relative to the repo root.
+Each project's `config.json` controls the scripts invoked with `--project`. Use
+`--config <path>` for an explicit config; with neither flag, the root `config.json`
+is used. All configured paths are relative to the repo root.
 
 ```json
 {
   "video_path":             "projects/<name>/input/session.mp4",
   "issues_path":            "projects/<name>/issues.json",
-  "output_dir":             "projects/<name>/screenshots",
+  "frames_root":            "projects/<name>/frames",
   "frame_offsets_seconds":  [0, 2, 5, 10, 20, 30],
   "template_path":          "generic_template.pptx",
   "output_pptx":            "projects/<name>/output/Report.pptx",
@@ -142,7 +169,7 @@ Everything under `projects/` is gitignored automatically. To switch between proj
 
 ```
 repo root/
-├── config.json                  # active project config (gitignored; copy from projects/<name>/)
+├── config.json                  # legacy fallback project config (gitignored)
 ├── CHANGELOG.md                 # version history
 ├── TODOS.md                     # deferred cleanup items
 ├── EXTRACT_ISSUES.md            # runbook for the four-pass extraction workflow
@@ -154,12 +181,14 @@ repo root/
 ├── extract_frames.py            # Step 3: extract JPEGs via ffmpeg (tracked)
 ├── build_review.py              # Step 4: browser-based review UI (tracked)
 ├── html_export.py               # Step 4b: static self-contained HTML report
-├── generate_pptx.py             # Step 5: assemble the deck (tracked)
+├── jira_export.py               # Step 5: prepare evidence and render ticket drafts
+├── JIRA_WORKFLOW.md             # pm-skills:new-issue drafting and publishing runbook
+├── generate_pptx.py             # optional: assemble the deck (tracked)
 └── projects/                    # all project data — entirely gitignored
     └── <project-name>/
-        ├── config.json          # project's saved config (copy to root to activate)
+        ├── config.json          # project's config (selected with --project)
         ├── issues.json          # schema v2 issue store (written by extract_issues.py)
         ├── input/               # source video, optional .vtt, transcript
-        ├── screenshots/         # extracted frames (created by extract_frames.py)
-        └── output/              # generated .pptx and HTML report files
+        ├── frames/              # extracted frames (created by extract_frames.py)
+        └── output/              # Jira source/drafts/tickets; optional PPTX/HTML reports
 ```

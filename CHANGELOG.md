@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Make Jira ticket drafts the primary post-review output, using `pm-skills:new-issue`
+  for drafting, destination field previews, approved creation, and verification.
+- Add `jira_export.py` to preserve reviewed evidence, validate complete and current
+  ticket batches, and render Markdown plus separate logical Jira fields as JSON.
+- Add the `build-jira` workflow and retain HTML/PowerPoint as optional reports.
+
 ## [0.1.2.0] - 2026-06-11
 
 ### Added

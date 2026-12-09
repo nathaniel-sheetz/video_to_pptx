@@ -3,7 +3,7 @@ name: build-html
 description: >-
   Build the self-contained HTML report from a reviewed session's issues.json.
   Use after process-session — when the user has triaged issues in the review
-  console and says to continue / build the report / build the HTML. Acts on a
+  console and explicitly asks for an HTML report. Acts on a
   project folder under projects/.
 ---
 
@@ -23,8 +23,8 @@ output path.
 
 ## Resolving `<project>`
 - If the user named a project, use it.
-- If they just said "continue" / "build the report" in the same session as a prior
-  `process-session`, use that project.
+- If they ask for HTML in the same session as a prior `process-session`, use that
+  project. A generic "continue" after review goes to `build-jira` instead.
 - Otherwise ask, or fall back to the repo-root `config.json` if one exists (run
   `python html_export.py` with no `--project` — back-compat path).
 

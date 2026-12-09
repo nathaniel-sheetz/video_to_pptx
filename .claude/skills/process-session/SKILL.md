@@ -4,8 +4,8 @@ description: >-
   Process a usability-test session for a folder under projects/: clean the VTT,
   extract issues from the transcript (autonomous 4-pass), extract candidate
   frames, and launch the review console. Stops at the human review gate — does
-  NOT build the HTML report. Use when asked to process / run / start a session,
-  or to "process projects/<name>/input". Phase B is the build-html skill.
+  NOT publish Jira tickets. Use when asked to process / run / start a session,
+  or to process a project's input folder. Phase B is the build-jira skill.
 ---
 
 # process-session — Phase A: input/ folder → live review console
@@ -140,8 +140,11 @@ severity summary (count of issues by S-level).
 ### 7. STOP — hand off to the human
 State plainly: Phase A is complete, the review console is running at the URL, and the
 user should triage issues (Gate 3: accept/reject/edit) and pick a screenshot per facet
-(Gate 5) in the browser. Tell them the exact follow-up to build the report:
-**`/build-html <project>`** (or just say "continue"). **Do not build the HTML report.**
+(Gate 5) in the browser. Tell them the exact follow-up to build the ticket series:
+**`/build-jira <project>`** (or just say "continue"). Phase B drafts tickets with
+`pm-skills:new-issue` and prepares their Jira field preview. The review decisions
+do not approve publication. HTML remains available via `/build-html <project>`
+when explicitly requested.
 
 ## Notes
 - Re-running over a reviewed `issues.json` is the main footgun — see step 0.
