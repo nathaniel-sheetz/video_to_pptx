@@ -2,13 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [0.2.0.0] - 2026-12-09
 
-- Make Jira ticket drafts the primary post-review output, using `pm-skills:new-issue`
-  for drafting, destination field previews, approved creation, and verification.
-- Add `jira_export.py` to preserve reviewed evidence, validate complete and current
-  ticket batches, and render Markdown plus separate logical Jira fields as JSON.
-- Add the `build-jira` workflow and retain HTML/PowerPoint as optional reports.
+### Added
+- **Claude Code plugin**: `.claude-plugin/plugin.json` makes the repository installable as
+  `video-to-jira` from the `logile-pm-tools` marketplace, with `pm-skills` as a dependency.
+  Skills moved to `skills/` and call scripts through `${CLAUDE_PLUGIN_ROOT}`, with
+  per-script `allowed-tools`. Session data stays in the user's working folder.
+- **`/video-to-jira:start`**: a single entry point that runs preflight, finds the
+  session's stage, and routes to the next step.
+- **Hosted review page**: the `review` skill publishes a private claude.ai artifact per
+  session (`stage_review.py` + `review_app/index.html`). Triage, frame picks, crops and
+  pen marks are saved in the artifact database. The reviewer uploads frames in-page.
+  `apply_review.py` syncs decisions back and re-renders crops and marks at full
+  resolution. The local console remains as an offline fallback.
+- **`doctor.py`** (preflight with fixes) and **`status.py`** (pipeline stage per session).
+- **Jira ticket drafting**: `jira_export.py` and the `build-jira` workflow, using
+  `pm-skills:new-issue`.
+- `init_project.py --vtt` copies the transcript in. `--video` may point anywhere and
+  is referenced, not copied. Video detection falls back to the project folder.
+- `jira_site` config key (default `https://logile.atlassian.net`).
+- `requirements.txt` / `requirements-dev.txt`.
+
+### Changed
+- The local review console scans forward from `server_port` when the port is busy.
+- README is now a quickstart; script reference moved to `docs/REFERENCE.md`.
+
+### Removed
+- PowerPoint output (`generate_pptx.py`, template, tests). It had been broken since the
+  schema v2 migration.
+- `Description_template.md` (legacy format reference) and stale references in
+  `EXTRACT_ISSUES.md`.
 
 ## [0.1.2.0] - 2026-06-11
 
