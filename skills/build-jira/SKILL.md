@@ -12,6 +12,8 @@ allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/jira_export.py" *)
   - Bash(python "${CLAUDE_PLUGIN_ROOT}/status.py" *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/status.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
 ---
 
 # Build Jira tickets
@@ -46,3 +48,10 @@ Steps:
 For a write, follow the new-issue preview and confirmation workflow. Record the
 returned keys on the source issues, so a retry continues existing work instead of
 creating duplicates.
+
+**Screenshots.** After the keys are recorded, run
+`python "${CLAUDE_PLUGIN_ROOT}/export_images.py" --project <session>`. It puts
+every selected screenshot (crops and pen marks applied) in
+`jira-images/<session>/`, named `<KEY>_<NN>_<caption>.jpg`. Finish by giving the
+full folder path and, per ticket, its link and the files to drag onto it. Never
+paste local file paths into Jira.

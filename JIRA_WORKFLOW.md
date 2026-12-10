@@ -102,10 +102,15 @@ Note mapping, and related-work links. Disclose field fallbacks/omissions and ask
 about optional fields together with confirmation of the completed batch. Review
 console acceptance approves source findings; it is not Jira publication approval.
 
-Selected screenshots are local references. If uploading them is requested, use a
-supported attachment operation and preserve the selected crop/annotation. Do not
-claim that a local path or a rendered Markdown reference is a Jira attachment.
-Disclose unavailable upload capabilities and preserve transcript evidence.
+Screenshots: the Atlassian connector cannot upload attachments. Collect every
+selected screenshot, with its crop and pen marks applied, into one folder:
+`python export_images.py --project <session>` writes
+`jira-images/<session>/<KEY or label>_<NN>_<caption>.jpg` in the working folder.
+`NN` matches "Screenshot NN (attached)" in the ticket Description. Run it before
+the preview (files are named by issue label), and again after the tickets are
+created so the names carry the Jira keys. Then give the user the folder path and
+a per-ticket list of files to drag onto each ticket. Do not record manual
+attachment as done; keep it in `pending_operations` until the user confirms.
 
 After explicit preview approval, use the skill's available Atlassian creation and
 link tools. Read back mapped fields and relationships. Record each returned key

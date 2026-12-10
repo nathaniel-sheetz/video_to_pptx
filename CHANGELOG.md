@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [0.2.0.0] - 2026-12-09
 
 ### Added
+- **Screenshot folder for Jira**: `export_images.py` writes every selected screenshot of
+  the kept issues, with crops and pen marks applied, to `jira-images/<session>/` as
+  `<KEY or label>_<NN>_<caption>.jpg`. Crop-only picks previously had no image file.
+  Ticket descriptions now say "Screenshot NN (attached)" instead of local file paths.
 - **Claude Code plugin**: `.claude-plugin/plugin.json` makes the repository installable as
   `video-to-jira` from the `logile-pm-tools` marketplace, with `pm-skills` as a dependency.
   Skills moved to `skills/` and call scripts through `${CLAUDE_PLUGIN_ROOT}`, with

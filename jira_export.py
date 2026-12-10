@@ -64,6 +64,7 @@ def evidence_text(source, session):
         if value:
             value = "; ".join(value) if isinstance(value, list) else value
             parts.append(f"{key.replace('_', ' ').title()}: {value}")
+    shot = 0
     for anchor in source["anchors"]:
         seconds = anchor["ts_seconds"]
         h, rem = divmod(seconds, 3600)
@@ -74,9 +75,10 @@ def evidence_text(source, session):
         if ref:
             parts.append(f"  Transcript lines: {ref.get('line_start')}–{ref.get('line_end')}")
         frame = anchor.get("selected_frame")
-        if frame:
-            parts.append(f"  Selected screenshot (local): {frame.get('path', '')}; "
-                         f"crop: {json.dumps(frame.get('crop'), ensure_ascii=False)}")
+        if anchor.get("frame_status") == "selected" and frame and frame.get("path"):
+            # Numbering matches export_images.py file names (<KEY>_<NN>_...).
+            shot += 1
+            parts.append(f"  Screenshot {shot:02d} (attached)")
         else:
             parts.append(f"  Screenshot: {anchor['frame_status']}")
     return "\n".join(parts)
@@ -150,7 +152,8 @@ def build_tickets(doc, drafts):
 def render_markdown(batch):
     parts = ["# Jira ticket drafts", "Prepared for `pm-skills:new-issue`. "
              "Resolve destination fields and preview the batch before creating tickets. "
-             "Local screenshot paths are evidence references, not uploaded attachments."]
+             "Screenshots are collected by export_images.py into jira-images/<session>/; "
+             "\"Screenshot NN\" matches the NN in each file name."]
     for ticket in batch["tickets"]:
         if ticket["source_jira"].get("key"):
             parts.append(f"**Existing Jira issue:** {ticket['source_jira']['key']} "

@@ -109,8 +109,10 @@ def test_complete_batch_preserves_mapping_evidence_and_existing_key():
     assert "Acceptance criteria" not in ticket["description"]
     assert ticket["release_note"] not in ticket["description"]
     for text in ("iss_stable", "00:02:05", "the final line is missing", "8–10",
-                 "frames/result.jpg", '"left": 1', "Observed:", "Expected:"):
+                 "Screenshot 01 (attached)", "Observed:", "Expected:"):
         assert text in ticket["description"]
+    for text in ("frames/result.jpg", '"left": 1'):
+        assert text not in ticket["description"]
     assert doc == before
     assert jx.render_markdown(batch) == jx.render_markdown(jx.build_tickets(doc, rows))
 

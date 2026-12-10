@@ -266,3 +266,66 @@ def test_record_publish_keeps_sync_fields(ws):
     rec = json.loads(rec_path.read_text(encoding="utf-8"))
     assert rec["slug"] == "new" and rec["url"] == "https://claude.ai/x"
     assert rec["synced_at"] == "t0" and rec["fingerprint"] and rec["published_at"]
+
+
+# ── export_images ──────────────────────────────────────────────────────────
+
+import export_images as ei
+import jira_export as je
+
+
+def _reviewed(ws):
+    doc = st.load(ws)
+    ar.apply_decisions(doc, {
+        "iss_a": {"status": "accepted", "anchors": {
+            "anc_1": {"frame_status": "selected", "offset": 2,
+                      "crop": {"l": 0.25, "t": 0.5, "r": 0.75, "b": 1.0}},
+            "anc_2": {"frame_status": "selected", "offset": 0,
+                      "crop": {"l": 0, "t": 0, "r": 0.5, "b": 0.5},
+                      "strokes": [[[0.1, 0.1], [0.9, 0.9]]], "sw": 0.01}}},
+        "iss_b": {"status": "rejected", "reject_reason": "wont-fix"},
+    })
+    doc["issues"][0]["anchors"][0]["selected_frame"]["caption"] = "Grid shows 'Error!' on save"
+    st.save(ws, doc)
+    return doc
+
+
+def test_export_collects_every_pick_cropped_and_named(ws):
+    doc = _reviewed(ws)
+    res = ei.export(doc, "jira-images/p1")
+    assert res["written"] == 2 and res["missing"] == []
+    names = sorted(os.listdir("jira-images/p1"))
+    assert names == ["VID-001_01_grid-shows-error-on-save.jpg",
+                     "VID-001_02_cap-b.jpg", "manifest.json"]
+    with Image.open("jira-images/p1/VID-001_01_grid-shows-error-on-save.jpg") as img:
+        assert img.size == (960, 540)          # crop applied at full resolution
+    with Image.open("jira-images/p1/VID-001_02_cap-b.jpg") as img:
+        assert img.size == (960, 540)          # annotated render, already cropped
+    # rejected issue contributes nothing; description numbering matches files
+    text = je.evidence_text(doc["issues"][0], doc["session"])
+    assert "Screenshot 01 (attached)" in text and "Screenshot 02 (attached)" in text
+    assert "projects/" not in text
+
+
+def test_export_renames_to_ticket_key_and_keeps_other_files(ws):
+    doc = _reviewed(ws)
+    ei.export(doc, "jira-images/p1")
+    Path("jira-images/p1/my-notes.txt").write_text("keep", encoding="utf-8")
+    doc["issues"][0]["jira"] = {"key": "MTX-9"}
+    res = ei.export(doc, "jira-images/p1")
+    names = sorted(os.listdir("jira-images/p1"))
+    assert names == ["MTX-9_01_grid-shows-error-on-save.jpg", "MTX-9_02_cap-b.jpg",
+                     "manifest.json", "my-notes.txt"]
+    manifest = json.loads(Path("jira-images/p1/manifest.json").read_text("utf-8"))
+    assert [m["jira_key"] for m in manifest["images"]] == ["MTX-9", "MTX-9"]
+    assert res["images"] == names[:2]
+
+
+def test_export_skipped_anchor_is_not_numbered(ws):
+    doc = st.load(ws)
+    ar.apply_decisions(doc, {"iss_a": {"status": "accepted", "anchors": {
+        "anc_1": {"frame_status": "skipped"},
+        "anc_2": {"frame_status": "selected", "offset": 0}}}})
+    rows = ei.plan(doc)
+    assert [(r["anchor_id"], r["number"]) for r in rows] == [("anc_2", 1)]
+    assert ei.slug("A" * 80 + " tail").startswith("a") and len(ei.slug("x-" * 60)) <= 50
