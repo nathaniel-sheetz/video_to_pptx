@@ -14,6 +14,10 @@ allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/status.py" *)
   - Bash(python "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --check*)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --check*)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --project *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --project *)
 ---
 
 # Build Jira tickets
@@ -49,9 +53,29 @@ For a write, follow the new-issue preview and confirmation workflow. Record the
 returned keys on the source issues, so a retry continues existing work instead of
 creating duplicates.
 
-**Screenshots.** After the keys are recorded, run
-`python "${CLAUDE_PLUGIN_ROOT}/export_images.py" --project <session>`. It puts
-every selected screenshot (crops and pen marks applied) in
-`jira-images/<session>/`, named `<KEY>_<NN>_<caption>.jpg`. Finish by giving the
-full folder path and, per ticket, its link and the files to drag onto it. Never
-paste local file paths into Jira.
+**Screenshots.** After the keys are recorded:
+
+1. Run `python "${CLAUDE_PLUGIN_ROOT}/export_images.py" --project <session>`. It
+   puts every selected screenshot (crops and pen marks applied) in
+   `jira-images/<session>/`, named `<KEY>_<NN>_<caption>.jpg`.
+2. Run `python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --check`.
+   - **Ready**: run the dry run,
+     `python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --project <session>`, and show
+     its plan. Ask in one line: "Upload N screenshots to these tickets and show
+     them in each description? The original descriptions are backed up first."
+     On a yes, run
+     `python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --yes --project <session>`
+     (keep `--yes` first: it is deliberately outside the skill's pre-approved
+     commands). Report per ticket what was attached and placed, and any failure
+     with its message. `--no-embed` attaches without touching descriptions.
+   - **Missing credentials**: give the folder path and, per ticket, its link and
+     the files to drag onto it. Then say once how to enable direct upload: create
+     an API token at https://id.atlassian.com/manage-profile/security/api-tokens,
+     set user environment variables `JIRA_EMAIL` and `JIRA_API_TOKEN` (Windows:
+     `setx JIRA_EMAIL "you@company.com"` and `setx JIRA_API_TOKEN "<token>"` in
+     their own terminal), and restart Claude. Never ask for, type, or display
+     the token yourself.
+   - **401**: the token is wrong, expired, or blocked by the organisation. Fall
+     back to the folder.
+
+Never paste local file paths into Jira.

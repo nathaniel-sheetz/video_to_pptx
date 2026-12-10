@@ -329,3 +329,170 @@ def test_export_skipped_anchor_is_not_numbered(ws):
     rows = ei.plan(doc)
     assert [(r["anchor_id"], r["number"]) for r in rows] == [("anc_2", 1)]
     assert ei.slug("A" * 80 + " tail").startswith("a") and len(ei.slug("x-" * 60)) <= 50
+
+
+# ── jira_attach ────────────────────────────────────────────────────────────
+
+import io
+import urllib.error
+
+import jira_attach as ja
+
+ENV = {"JIRA_EMAIL": "me@example.com", "JIRA_API_TOKEN": "tok-secret"}
+
+
+class FakeJira:
+    """Records requests; serves myself, attachment lists and uploads."""
+
+    def __init__(self, attached=None, fail=None, desc=None):
+        self.attached = {k: set(v) for k, v in (attached or {}).items()}
+        self.desc = dict(desc or {})
+        self.fail = fail or {}          # key -> HTTP status for POST
+        self.calls = []
+
+    def __call__(self, req):
+        url, method = req.full_url, req.get_method()
+        self.calls.append((method, url, dict(req.header_items()), req.data))
+        path = url.split("atlassian.net", 1)[1]
+        if path == "/rest/api/3/myself":
+            return self._ok({"displayName": "Test User"})
+        key = path.split("/issue/", 1)[1].split("?")[0].split("/")[0]
+        if "/rest/api/2/" in path:
+            if method == "PUT":
+                self.desc[key] = json.loads(req.data)["fields"]["description"]
+                return io.BytesIO(b"")
+            return self._ok({"fields": {"description": self.desc.get(key)}})
+        if method == "GET":
+            return self._ok({"fields": {"attachment": [{"filename": n}
+                                                       for n in self.attached.get(key, ())]}})
+        if key in self.fail:
+            raise urllib.error.HTTPError(url, self.fail[key], "err", {}, io.BytesIO(b"{}"))
+        name = req.data.split(b'filename="', 1)[1].split(b'"', 1)[0].decode()
+        self.attached.setdefault(key, set()).add(name)
+        return self._ok([{"filename": name}])
+
+    @staticmethod
+    def _ok(obj):
+        return io.BytesIO(json.dumps(obj).encode())
+
+
+def _ticketed(ws):
+    doc = _reviewed(ws)
+    doc["issues"][0]["jira"] = {"key": "MTX-9", "pending_operations":
+                                ["Paste selected screenshots into Description by hand", "Link epic"]}
+    st.save(ws, doc)
+    return doc
+
+
+def test_attach_dry_run_uploads_nothing_and_refreshes_names(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira(attached={"MTX-9": {"MTX-9_02_cap-b.jpg"}})
+    rc = ja.main(["--project", PROJECT, "--json"], opener=fake, env=ENV)
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["dry_run"] is True
+    t = out["tickets"][0]
+    assert t["upload"] == ["MTX-9_01_grid-shows-error-on-save.jpg"]
+    assert t["already"] == ["MTX-9_02_cap-b.jpg"]
+    assert not [c for c in fake.calls if c[0] == "POST"]
+    assert "tok-secret" not in json.dumps(out)
+
+
+def test_attach_uploads_records_and_is_idempotent(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira()
+    assert ja.main(["--project", PROJECT, "--yes"], opener=fake, env=ENV) == 0
+    posts = [c for c in fake.calls if c[0] == "POST"]
+    assert len(posts) == 2
+    headers = posts[0][2]
+    assert headers["X-atlassian-token"] == "no-check"
+    assert headers["Authorization"].startswith("Basic ")
+    assert headers["Content-type"].startswith("multipart/form-data; boundary=")
+    jira = st.load(ws)["issues"][0]["jira"]
+    assert jira["attachments"] == ["MTX-9_01_grid-shows-error-on-save.jpg", "MTX-9_02_cap-b.jpg"]
+    assert jira["pending_operations"] == ["Link epic"]
+    assert "tok-secret" not in capsys.readouterr().out
+    # second run: nothing new to upload
+    assert ja.main(["--project", PROJECT, "--yes"], opener=fake, env=ENV) == 0
+    assert len([c for c in fake.calls if c[0] == "POST"]) == 2
+
+
+def test_attach_reports_permission_error_and_keeps_pending(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira(fail={"MTX-9": 403})
+    assert ja.main(["--project", PROJECT, "--yes"], opener=fake, env=ENV) == 1
+    text = capsys.readouterr().out
+    assert "HTTP 403" in text and "skipped after error" in text
+    assert len([c for c in fake.calls if c[0] == "POST"]) == 1
+    jira = st.load(ws)["issues"][0]["jira"]
+    assert jira["attachments"] == [] and len(jira["pending_operations"]) == 2
+
+
+def test_attach_missing_credentials_and_unticketed(ws, capsys):
+    _reviewed(ws)
+    assert ja.main(["--check"], opener=FakeJira(), env={}) == 1
+    assert "JIRA_API_TOKEN" in capsys.readouterr().out
+    rc = ja.main(["--project", PROJECT, "--json"], opener=FakeJira(), env=ENV)
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["tickets"] == [] and len(out["no_key"]) == 2
+
+
+def test_attach_rejects_non_https_site():
+    with pytest.raises(ja.JiraError):
+        ja.site_url({"jira_site": "http://logile.atlassian.net"})
+
+
+DESC = ("h2. Evidence\n* 00:00:10 - cap\n  Quote: x\n  Screenshot 01 (attached)\n"
+        "* 00:00:20 - cap\n  Screenshot 02 (attached)\n")
+
+
+def test_attach_embeds_images_in_description_with_backup(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira(desc={"MTX-9": DESC})
+    assert ja.main(["--project", PROJECT, "--yes"], opener=fake, env=ENV) == 0
+    new = fake.desc["MTX-9"]
+    assert "Screenshot 01: !MTX-9_01_grid-shows-error-on-save.jpg|thumbnail!" in new
+    assert "Screenshot 02: !MTX-9_02_cap-b.jpg|thumbnail!" in new
+    assert "(attached)" not in new and new.startswith("h2. Evidence")
+    assert Path("jira-images/p1/description-backup/MTX-9.txt").read_text("utf-8") == DESC
+    jira = st.load(ws)["issues"][0]["jira"]
+    assert jira["embedded_screenshots"] == ["MTX-9_01_grid-shows-error-on-save.jpg",
+                                            "MTX-9_02_cap-b.jpg"]
+    puts = len([c for c in fake.calls if c[0] == "PUT"])
+    assert ja.main(["--project", PROJECT, "--yes"], opener=fake, env=ENV) == 0
+    assert len([c for c in fake.calls if c[0] == "PUT"]) == puts      # idempotent
+    assert "description shows" in capsys.readouterr().out
+
+
+def test_embed_dry_run_and_no_embed_leave_description(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira(desc={"MTX-9": DESC})
+    assert ja.main(["--project", PROJECT], opener=fake, env=ENV) == 0
+    assert "description would show: 2 inline" in capsys.readouterr().out
+    assert ja.main(["--project", PROJECT, "--yes", "--no-embed"], opener=fake, env=ENV) == 0
+    assert fake.desc["MTX-9"] == DESC
+    assert not [c for c in fake.calls if c[0] == "PUT"]
+
+
+def test_embed_description_legacy_path_and_append():
+    images = [{"name": "K-1_01_a.jpg", "number": 1, "caption": "A",
+               "src": "projects/p/frames/iss_x/anc_1/annotated-1.jpg"},
+              {"name": "K-1_02_b.jpg", "number": 2, "caption": "B",
+               "src": "projects/p/frames/iss_x/anc_2/+00s.jpg"}]
+    old = ("Overview\n  Selected screenshot (local): projects/p/frames/iss\\_x/anc\\_1/"
+           "annotated-1.jpg; crop: null\nRequirements")
+    text, changed, how = ja.embed_description(old, images)
+    assert "Screenshot 01: !K-1_01_a.jpg|thumbnail!" in text and "Selected screenshot" not in text
+    assert text.rstrip().endswith("Screenshot 02 — B\n!K-1_02_b.jpg|thumbnail!")
+    assert how == {"K-1_01_a.jpg": "inline", "K-1_02_b.jpg": "appended"}
+    again, changed2, _ = ja.embed_description(text, images)
+    assert again == text and changed2 == []
+
+
+def test_attach_only_limits_files(ws, capsys):
+    _ticketed(ws)
+    fake = FakeJira()
+    assert ja.main(["--project", PROJECT, "--yes", "--no-embed", "--only", "MTX-9_02_cap-b.jpg"],
+                   opener=fake, env=ENV) == 0
+    assert fake.attached["MTX-9"] == {"MTX-9_02_cap-b.jpg"}
+    assert ja.main(["--project", PROJECT, "--only", "nope.jpg"], opener=fake, env=ENV) == 1
+    assert "Not in" in capsys.readouterr().out

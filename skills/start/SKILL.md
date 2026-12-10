@@ -15,6 +15,10 @@ allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/init_project.py" *)
   - Bash(python "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/export_images.py" *)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --check*)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --check*)
+  - Bash(python "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --project *)
+  - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/jira_attach.py" --project *)
 ---
 
 # video-to-jira: start
@@ -80,7 +84,7 @@ python "${CLAUDE_PLUGIN_ROOT}/status.py" --project <name> --json
 | `review-pending` | Invoke `video-to-jira:review` in **publish** mode. |
 | `review-published` | Invoke `video-to-jira:review` in **sync** mode, then check status again. If the review is still incomplete, report what is left with the page link and stop. |
 | `review-complete`, `tickets-pending` | If `hosted` is set, sync first (`video-to-jira:review`, sync), because the page may hold newer decisions. Then invoke `video-to-jira:build-jira`. |
-| `tickets-created` | Run `export_images.py --project <name>` (see `build-jira`), report the created keys with the screenshot folder path, then offer `video-to-jira:review` **cleanup** to delete the review page. |
+| `tickets-created` | Follow the **Screenshots** steps in `build-jira` (folder, then direct upload if set up), report the created keys, then offer `video-to-jira:review` **cleanup** to delete the review page. |
 | `nothing-accepted` | Report that every issue was rejected; nothing to ticket. |
 
 Keep going stage by stage until a step needs the human: reviewing on the page,

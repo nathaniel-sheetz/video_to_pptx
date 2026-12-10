@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
   the kept issues, with crops and pen marks applied, to `jira-images/<session>/` as
   `<KEY or label>_<NN>_<caption>.jpg`. Crop-only picks previously had no image file.
   Ticket descriptions now say "Screenshot NN (attached)" instead of local file paths.
+- **Direct screenshot upload to Jira**: `jira_attach.py` attaches the folder's images to
+  their tickets with the user's own Atlassian API token (`JIRA_EMAIL`, `JIRA_API_TOKEN`)
+  and shows each one in the Description where its evidence line is. Dry run by default;
+  skips files already attached; backs up each Description before changing it.
 - **Claude Code plugin**: `.claude-plugin/plugin.json` makes the repository installable as
   `video-to-jira` from the `logile-pm-tools` marketplace, with `pm-skills` as a dependency.
   Skills moved to `skills/` and call scripts through `${CLAUDE_PLUGIN_ROOT}`, with

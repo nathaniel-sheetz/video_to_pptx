@@ -108,9 +108,13 @@ selected screenshot, with its crop and pen marks applied, into one folder:
 `jira-images/<session>/<KEY or label>_<NN>_<caption>.jpg` in the working folder.
 `NN` matches "Screenshot NN (attached)" in the ticket Description. Run it before
 the preview (files are named by issue label), and again after the tickets are
-created so the names carry the Jira keys. Then give the user the folder path and
-a per-ticket list of files to drag onto each ticket. Do not record manual
-attachment as done; keep it in `pending_operations` until the user confirms.
+created so the names carry the Jira keys. If `jira_attach.py --check` passes, the
+script uploads the files with the user's own API token and shows each image in
+the Description (Jira API v2 wiki markup `!file|thumbnail!`), after a dry run and
+the user's yes; it backs up each original Description first and reads it back.
+Otherwise give the user the folder path and a per-ticket list of files to drag
+onto each ticket. Do not record manual attachment as done; keep it in
+`pending_operations` until the user confirms.
 
 After explicit preview approval, use the skill's available Atlassian creation and
 link tools. Read back mapped fields and relationships. Record each returned key

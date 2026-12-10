@@ -27,6 +27,7 @@ checkout, they are at the repository root. Every stage takes
 | Jira evidence | `python jira_export.py --project p` | `projects/p/output/jira-source.json` |
 | Jira render | `python jira_export.py --project p --drafts <drafts.json>` | `output/jira-tickets.{md,json}` |
 | Screenshot folder | `python export_images.py --project p` | `jira-images/p/<KEY>_<NN>_<caption>.jpg`, `manifest.json` |
+| Upload to Jira | `python jira_attach.py --project p` (dry run), then `--yes --project p` | attachments + images in Description; `jira-images/p/description-backup/<KEY>.txt` |
 | HTML report | `python html_export.py --project p -o <file>` | one self-contained HTML file |
 
 `status.py` stages, in order: `no-config`, `no-transcript`, `no-issues`,

@@ -17,7 +17,13 @@ approved tickets in Jira.
    and `ffmpeg` on your PATH. The first run checks all three and prints the fix
    for anything missing.
 2. **Connect** the Atlassian connector in claude.ai (Settings → Connectors). It is
-   needed only for the ticket step.
+   needed only for the ticket step. Optional: to have screenshots uploaded and
+   shown in each ticket's description, create an
+   [Atlassian API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+   and set `JIRA_EMAIL` and `JIRA_API_TOKEN` as user environment variables
+   (Windows: `setx JIRA_EMAIL "you@logile.com"`, `setx JIRA_API_TOKEN "<token>"`),
+   then restart Claude. Without it, screenshots land in `jira-images/<session>/`
+   for you to drag onto each ticket.
 3. **Run**: open Claude Code in any folder you keep sessions in (for example
    `~/usability-sessions`), then:
    ```
@@ -44,6 +50,7 @@ what comes next.
 | Transcript, issues, frames, drafts | `./projects/<session>/` on your machine |
 | Issue text, quotes, screenshots you load, review decisions | The review page, a claude.ai artifact that is **private to you** until you share it from claude.ai |
 | Approved tickets | Jira, created with your Atlassian connection after you confirm the preview |
+| Screenshots for tickets | `./jira-images/<session>/`; uploaded to the tickets with your API token only if you set one up and confirm |
 
 When the tickets are created, Claude offers to delete the review page.
 
